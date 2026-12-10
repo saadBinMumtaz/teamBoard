@@ -2,13 +2,17 @@ import 'dotenv/config';
 import http from 'http';
 import app from './app.js';
 import connectDB from './config/db.js';
+import { setupSocket } from './utils/socket.js';
+import { startJobs } from './jobs/index.js';
 
 const PORT = process.env.PORT || 5000;
 
-// commit 3 will add setupSocket(server) and startJobs() here
 const server = http.createServer(app);
+setupSocket(server);
 
 await connectDB();
+startJobs();
+
 server.listen(PORT, () => {
   console.log('Server running on port ' + PORT);
 });

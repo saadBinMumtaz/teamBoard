@@ -1,31 +1,8 @@
+// Zunaira fills this file in commit 20.
+// Until then these functions do nothing, so other files can already call them.
 
-import { Server } from 'socket.io';
+export function setupSocket(server) {}
 
-let io;
+export function emitToGroup(groupId, event, data) {}
 
-export function setupSocket(server) {
-  io = new Server(server, {
-    cors: {
-      origin: process.env.CLIENT_URL,
-      credentials: true,
-    },
-  });
-
-  io.on('connection', (socket) => {
-    console.log('User connected:', socket.id);
-
-    socket.on('disconnect', () => {
-      console.log('User disconnected:', socket.id);
-    });
-  });
-
-  return io;
-}
-
-export function getIO() {
-  if (!io) {
-    throw new Error('Socket.IO has not been initialized');
-  }
-
-  return io;
-}
+export function emitToUser(userId, event, data) {}

@@ -1,19 +1,54 @@
-
 import { Router } from 'express';
-
-import authRoutes from './auth.routes.js';
-import sessionRoutes from './sessions.routes.js';
-import settingsRoutes from './settings.routes.js';
+import authRoutes from './auth.js';
+import usersRoutes from './users.js';
+import sessionsRoutes from './sessions.js';
+import settingsRoutes from './settings.js';
+import milestonesRoutes from './milestones.js';
+import announcementsRoutes from './announcements.js';
+import notificationsRoutes from './notifications.js';
+import auditRoutes from './audit.js';
+import archiveRoutes from './archive.js';
+import groupsRoutes from './groups.js';
+import requestsRoutes from './requests.js';
+import proposalsRoutes from './proposals.js';
+import tasksRoutes from './tasks.js';
+import commentsRoutes from './comments.js';
+import activityRoutes from './activity.js';
+import githubRoutes from './github.js';
+import meetingsRoutes from './meetings.js';
+import filesRoutes from './files.js';
+import chatRoutes from './chat.js';
+import submissionsRoutes from './submissions.js';
+import dashboardRoutes from './dashboard.js';
+import reportsRoutes from './reports.js';
+import evaluationsRoutes from './evaluations.js';
+import exportRoutes from './export.js';
 
 const router = Router();
 
-// Authentication routes
 router.use('/auth', authRoutes);
-
-// Session routes
-router.use('/sessions', sessionRoutes);
-
-// Settings routes
+router.use('/users', usersRoutes);
+router.use('/sessions', sessionsRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/milestones', milestonesRoutes);
+router.use('/announcements', announcementsRoutes);
+router.use('/notifications', notificationsRoutes);
+router.use('/audit', auditRoutes);
+router.use('/archive', archiveRoutes);
+router.use('/groups', groupsRoutes);
+router.use('/requests', requestsRoutes);
+router.use('/proposals', proposalsRoutes);
+router.use('/tasks', tasksRoutes);
+router.use('/comments', commentsRoutes);
+router.use('/activity', activityRoutes);
+router.use('/github', githubRoutes);
+router.use('/meetings', meetingsRoutes);
+router.use('/files', filesRoutes);
+router.use('/chat', chatRoutes);
+router.use('/submissions', submissionsRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/reports', reportsRoutes);
+router.use('/evaluations', evaluationsRoutes);
+router.use('/export', exportRoutes);
 
 export default router;

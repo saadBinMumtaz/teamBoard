@@ -131,7 +131,7 @@ router.get('/', async (req, res) => {
       .populate('leader', 'name email')
       .populate('members', 'name email')
       .populate('supervisor', 'name email');
-    return res.json(groups);
+    return res.json(await addTaskCounts(groups));
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }

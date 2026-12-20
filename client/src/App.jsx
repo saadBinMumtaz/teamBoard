@@ -1,4 +1,7 @@
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { getHomePath, useAuth } from './context/AuthContext.jsx';
+import ProtectedRoute from './components/ProtectedRoute.jsx';
+import Layout from './components/layout/Layout.jsx';
 import Login from './pages/auth/Login.jsx';
 import Register from './pages/auth/Register.jsx';
 import ForgotPassword from './pages/auth/ForgotPassword.jsx';
@@ -36,54 +39,65 @@ import MyEvaluations from './pages/evaluation/MyEvaluations.jsx';
 import MarkForm from './pages/evaluation/MarkForm.jsx';
 import MarksSheet from './pages/evaluation/MarksSheet.jsx';
 
-// All routes are listed here. Each owner only fills in the page file.
-// Commit 12 wraps these routes in the layout and protected route.
+function HomeRedirect() {
+  const { user } = useAuth();
+  return <Navigate to={getHomePath(user?.role)} replace />;
+}
+
 function App() {
   return (
     <Routes>
-      <Route path="/" element={<div className="p-4">TeamBoard home</div>} />
-
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot" element={<ForgotPassword />} />
       <Route path="/reset/:token" element={<ResetPassword />} />
 
-      <Route path="/admin/users" element={<Users />} />
-      <Route path="/admin/sessions" element={<Sessions />} />
-      <Route path="/admin/settings" element={<Settings />} />
-      <Route path="/admin/milestones" element={<Milestones />} />
-      <Route path="/admin/audit" element={<AuditLog />} />
-      <Route path="/announcements" element={<Announcements />} />
-      <Route path="/notifications" element={<Notifications />} />
-      <Route path="/archive" element={<Archive />} />
+      <Route
+        element={
+          <ProtectedRoute>
+            <Layout />
+          </ProtectedRoute>
+        }
+      >
+        <Route path="/" element={<HomeRedirect />} />
 
-      <Route path="/groups" element={<MyGroups />} />
-      <Route path="/groups/new" element={<CreateGroup />} />
-      <Route path="/groups/join" element={<JoinGroup />} />
-      <Route path="/groups/:id" element={<GroupWorkspace />}>
-        <Route path="board" element={<Board />} />
-        <Route path="proposal" element={<Proposal />} />
-        <Route path="members" element={<Members />} />
-        <Route path="repo" element={<Repo />} />
-        <Route path="request-supervisor" element={<ChooseSupervisor />} />
-        <Route path="chat" element={<Chat />} />
-        <Route path="files" element={<Files />} />
-        <Route path="meetings" element={<Meetings />} />
-        <Route path="milestones" element={<Timeline />} />
-        <Route path="dashboard" element={<GroupDashboard />} />
-        <Route path="dashboard/me" element={<PersonalView />} />
-        <Route path="reports" element={<WeeklyReports />} />
+        <Route path="/admin/users" element={<Users />} />
+        <Route path="/admin/sessions" element={<Sessions />} />
+        <Route path="/admin/settings" element={<Settings />} />
+        <Route path="/admin/milestones" element={<Milestones />} />
+        <Route path="/admin/audit" element={<AuditLog />} />
+        <Route path="/announcements" element={<Announcements />} />
+        <Route path="/notifications" element={<Notifications />} />
+        <Route path="/archive" element={<Archive />} />
+
+        <Route path="/groups" element={<MyGroups />} />
+        <Route path="/groups/new" element={<CreateGroup />} />
+        <Route path="/groups/join" element={<JoinGroup />} />
+        <Route path="/groups/:id" element={<GroupWorkspace />}>
+          <Route path="board" element={<Board />} />
+          <Route path="proposal" element={<Proposal />} />
+          <Route path="members" element={<Members />} />
+          <Route path="repo" element={<Repo />} />
+          <Route path="request-supervisor" element={<ChooseSupervisor />} />
+          <Route path="chat" element={<Chat />} />
+          <Route path="files" element={<Files />} />
+          <Route path="meetings" element={<Meetings />} />
+          <Route path="milestones" element={<Timeline />} />
+          <Route path="dashboard" element={<GroupDashboard />} />
+          <Route path="dashboard/me" element={<PersonalView />} />
+          <Route path="reports" element={<WeeklyReports />} />
+        </Route>
+        <Route path="/requests" element={<Inbox />} />
+        <Route path="/coordinator/groups" element={<CoordinatorGroups />} />
+
+        <Route path="/dashboard/supervisor" element={<SupervisorDashboard />} />
+        <Route path="/dashboard/department" element={<DepartmentDashboard />} />
+
+        <Route path="/evaluations" element={<Evaluations />} />
+        <Route path="/evaluations/mine" element={<MyEvaluations />} />
+        <Route path="/evaluations/:id/groups/:groupId" element={<MarkForm />} />
+        <Route path="/evaluations/:id/sheet" element={<MarksSheet />} />
       </Route>
-      <Route path="/requests" element={<Inbox />} />
-      <Route path="/coordinator/groups" element={<CoordinatorGroups />} />
-
-      <Route path="/dashboard/supervisor" element={<SupervisorDashboard />} />
-      <Route path="/dashboard/department" element={<DepartmentDashboard />} />
-
-      <Route path="/evaluations" element={<Evaluations />} />
-      <Route path="/evaluations/mine" element={<MyEvaluations />} />
-      <Route path="/evaluations/:id/groups/:groupId" element={<MarkForm />} />
-      <Route path="/evaluations/:id/sheet" element={<MarksSheet />} />
     </Routes>
   );
 }

@@ -86,6 +86,19 @@ router.post('/', allowRoles('student'), async (req, res) => {
   }
 });
 
+router.get('/mine', allowRoles('student'), async (req, res) => {
+  try {
+    const group = await Group.findById(req.query.group);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (String(group.leader) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the group leader can view requests' });
+    }
+    const requests = await SupervisorRequest.find({ group: group._id }).sort({ createdAt: -1 });
+    return res.json(requests);
+  } catch (error) {
+    return requestError(res, error);
+  }
+});
 router.get('/inbox', allowRoles('supervisor'), async (req, res) => {
   try {
     const requests = await SupervisorRequest.find({

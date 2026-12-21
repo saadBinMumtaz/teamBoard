@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react';
-import { createSession, getCoordinators, getSessions } from '../../api/sessions.js';
+import {
+  closeSession,
+  createSession,
+  getCoordinators,
+  getSessions,
+  reopenSession,
+} from '../../api/sessions.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import Button from '../../components/common/Button.jsx';
 import ErrorMessage from '../../components/common/ErrorMessage.jsx';
 import Input from '../../components/common/Input.jsx';
 import Loading from '../../components/common/Loading.jsx';
+import Modal from '../../components/common/Modal.jsx';
 import Table from '../../components/common/Table.jsx';
 
 const initialForm = {
@@ -17,6 +25,7 @@ const initialForm = {
 };
 
 function Sessions() {
+  const { user } = useAuth();
   const [sessions, setSessions] = useState([]);
   const [coordinators, setCoordinators] = useState([]);
   const [form, setForm] = useState(initialForm);
@@ -24,6 +33,7 @@ function Sessions() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [pendingClose, setPendingClose] = useState(null);
 
   async function loadData() {
     setLoading(true);
@@ -35,7 +45,6 @@ function Sessions() {
       setError(err.response?.data?.message || 'Failed to load sessions.');
     }
 
-    // Users route is added in commit 23; ignore if not implemented yet
     try {
       const coordRes = await getCoordinators();
       setCoordinators(Array.isArray(coordRes.data) ? coordRes.data : []);
@@ -81,6 +90,38 @@ function Sessions() {
     }
   }
 
+  async function handleClose(session, confirm = false) {
+    setError('');
+    setSuccess('');
+    try {
+      const res = await closeSession(session._id, confirm);
+      if (res.data.needsConfirm) {
+        setPendingClose({
+          session,
+          unapprovedGroups: res.data.unapprovedGroups || [],
+        });
+        return;
+      }
+      setPendingClose(null);
+      setSuccess(`Session "${session.name}" closed and archived.`);
+      await loadData();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not close session.');
+    }
+  }
+
+  async function handleReopen(session) {
+    setError('');
+    setSuccess('');
+    try {
+      await reopenSession(session._id);
+      setSuccess(`Session "${session.name}" reopened.`);
+      await loadData();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not reopen session.');
+    }
+  }
+
   const columns = [
     { key: 'name', label: 'Session' },
     {
@@ -118,6 +159,30 @@ function Sessions() {
         </span>
       ),
     },
+    {
+      key: 'actions',
+      label: 'Action',
+      render: (row) =>
+        row.status === 'open' ? (
+          <Button
+            variant="danger"
+            className="px-3 py-1 text-xs"
+            onClick={() => handleClose(row, false)}
+          >
+            Close
+          </Button>
+        ) : user?.role === 'admin' ? (
+          <Button
+            variant="secondary"
+            className="px-3 py-1 text-xs"
+            onClick={() => handleReopen(row)}
+          >
+            Reopen
+          </Button>
+        ) : (
+          '—'
+        ),
+    },
   ];
 
   return (
@@ -125,7 +190,7 @@ function Sessions() {
       <div>
         <h1 className="text-xl font-bold text-slate-900">Academic Sessions</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Create and manage FYP sessions and group limits.
+          Create, close, and manage FYP sessions and group limits.
         </p>
       </div>
 
@@ -227,6 +292,35 @@ function Sessions() {
       ) : (
         <Table columns={columns} data={sessions} emptyText="No sessions created yet." />
       )}
+
+      <Modal
+        open={Boolean(pendingClose)}
+        onClose={() => setPendingClose(null)}
+        title="Confirm closing session"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-700">
+            The following groups in <strong>{pendingClose?.session?.name}</strong> do not
+            have an approved proposal yet:
+          </p>
+          <ul className="list-disc pl-5 text-sm text-slate-700 space-y-1">
+            {pendingClose?.unapprovedGroups?.map((g) => (
+              <li key={g._id}>{g.name}</li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setPendingClose(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => handleClose(pendingClose.session, true)}
+            >
+              Close anyway
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

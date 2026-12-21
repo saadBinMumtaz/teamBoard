@@ -23,3 +23,11 @@ export function updateSettings(data) {
 export function getCoordinators() {
   return api.get('/api/users?role=coordinator');
 }
+
+export function closeSession(id, confirm = false) {
+  return api.post(`/api/sessions/${id}/close`, { confirm });
+}
+
+export function reopenSession(id) {
+  return api.post(`/api/sessions/${id}/reopen`);
+}

@@ -103,6 +103,23 @@ router.get('/:id', async (req, res) => {
   } catch (error) { return taskError(res, error); }
 });
 
+router.put('/:id/review', async (req, res) => {
+  try {
+    const { result, note } = req.body ?? {};
+    if (!['approve', 'return'].includes(result)) return res.status(400).json({ message: 'Choose approve or return' });
+    if (result === 'return' && !note?.trim()) return res.status(400).json({ message: 'A note is required when returning a task' });
+    const task = await Task.findById(req.params.id);
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+    const role = await getGroupRole(req.user._id, task.group);
+    if (req.user.role !== 'supervisor' || role !== 'supervisor') return res.status(403).json({ message: 'Only the group supervisor can review tasks' });
+    if (task.status !== 'review' || !task.needsApproval) return res.status(400).json({ message: 'Task must be awaiting approval in review' });
+    task.status = result === 'approve' ? 'done' : 'inprogress';
+    task.reviewNote = result === 'return' ? note.trim() : '';
+    await task.save();
+    await taskChanged(task, req.user._id, task.taskId + (result === 'approve' ? ' approved' : ' returned for changes'));
+    return res.json(task);
+  } catch (error) { return taskError(res, error); }
+});
 router.put('/:id/move', async (req, res) => {
   try {
     const status = req.body?.status;

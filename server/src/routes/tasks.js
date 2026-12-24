@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import Group from '../models/Group.js';
 import Task from '../models/Task.js';
+import Commit from '../models/Commit.js';
 import { protect } from '../middleware/auth.js';
 import { canAccessGroup, getGroupRole } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
@@ -90,6 +91,16 @@ router.get('/', async (req, res) => {
   } catch (error) {
     return taskError(res, error);
   }
+});
+
+router.get('/:id', async (req, res) => {
+  try {
+    const task = await Task.findById(req.params.id).populate('assignee', 'name email').populate('milestone', 'name deadline');
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+    if (!(await canAccessGroup(req.user, task.group))) return res.status(403).json({ message: 'You cannot view this task' });
+    const commits = await Commit.find({ task: task._id }).sort({ date: -1 });
+    return res.json({ ...task.toObject(), commits });
+  } catch (error) { return taskError(res, error); }
 });
 
 router.put('/:id/move', async (req, res) => {

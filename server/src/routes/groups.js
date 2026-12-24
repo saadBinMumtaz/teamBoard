@@ -7,6 +7,7 @@ import { protect } from '../middleware/auth.js';
 import { canAccessGroup } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
 import { notify } from '../utils/notify.js';
+import { audit } from '../utils/audit.js';
 
 const router = Router();
 router.use(protect);
@@ -158,10 +159,10 @@ router.post('/:id/members', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id).populate('session');
     if (!group) return res.status(404).json({ message: 'Group not found' });
-    if (String(group.leader) !== String(req.user._id)) {
+    if (String(group.leader) !== String(req.user._id) && req.user.role !== 'coordinator') {
       return res.status(403).json({ message: 'Only the group leader can add members' });
     }
-    if (group.status === 'approved') {
+    if (group.status === 'approved' && req.user.role !== 'coordinator') {
       return res.status(400).json({ message: 'Members cannot be added after approval' });
     }
 
@@ -189,4 +190,61 @@ router.post('/:id/members', async (req, res) => {
   }
 });
 
+router.put('/:id/supervisor', async (req, res) => {
+  try {
+    if (!['admin', 'coordinator'].includes(req.user.role)) return res.status(403).json({ message: 'Only staff can assign a supervisor' });
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
+    const supervisor = await User.findOne({ _id: req.body.supervisorId, role: 'supervisor', isActive: true });
+    if (!supervisor) return res.status(404).json({ message: 'Active supervisor not found' });
+    group.supervisor = supervisor._id;
+    if (group.status === 'forming') group.status = 'pending';
+    await group.save();
+    await notify(supervisor._id, 'You were assigned to ' + group.name, '/groups/' + group._id);
+    await notify(group.leader, 'A supervisor was assigned to ' + group.name, '/groups/' + group._id);
+    await audit(req.user._id, 'assign supervisor', group.name + ': ' + supervisor.email);
+    return res.json(group);
+  } catch (error) {
+    return res.status(error.name === 'CastError' ? 400 : 500).json({ message: 'Could not assign supervisor' });
+  }
+});
+
+router.delete('/:id/members/:userId', async (req, res) => {
+  try {
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
+    const coordinator = req.user.role === 'coordinator';
+    if (!coordinator && String(group.leader) !== String(req.user._id)) return res.status(403).json({ message: 'Only the leader or coordinator can remove a member' });
+    if (!coordinator && group.status === 'approved') return res.status(400).json({ message: 'Approved group members cannot be removed by the leader' });
+    if (String(group.leader) === req.params.userId) return res.status(400).json({ message: 'The leader cannot be removed' });
+    const member = group.members.find(id => String(id) === req.params.userId);
+    if (!member) return res.status(404).json({ message: 'Member not found in this group' });
+    group.members = group.members.filter(id => String(id) !== req.params.userId);
+    await group.save();
+    await logActivity(group._id, req.user._id, 'A member was removed from the group');
+    await notify(member, 'You were removed from ' + group.name, '/groups');
+    if (coordinator) await audit(req.user._id, 'remove group member', group.name);
+    return res.json(group);
+  } catch (error) {
+    return res.status(error.name === 'CastError' ? 400 : 500).json({ message: 'Could not remove member' });
+  }
+});
+
+router.put('/:id/leader', async (req, res) => {
+  try {
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (String(group.leader) !== String(req.user._id)) return res.status(403).json({ message: 'Only the current leader can hand over leadership' });
+    const nextLeader = group.members.find(id => String(id) === String(req.body.userId));
+    if (!nextLeader || String(nextLeader) === String(req.user._id)) return res.status(400).json({ message: 'Choose another current group member' });
+    if (group.status === 'approved') return res.status(400).json({ message: 'Leadership cannot be changed after approval' });
+    group.leader = nextLeader;
+    await group.save();
+    await logActivity(group._id, req.user._id, 'Group leadership was transferred');
+    await notify(nextLeader, 'You are now the leader of ' + group.name, '/groups/' + group._id + '/members');
+    return res.json(group);
+  } catch (error) {
+    return res.status(error.name === 'CastError' ? 400 : 500).json({ message: 'Could not change leader' });
+  }
+});
 export default router;

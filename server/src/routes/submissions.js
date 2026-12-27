@@ -156,6 +156,40 @@ router.post('/', receiveFiles, async (req, res) => {
   }
 });
 
+// GET /api/submissions/:id/files/:index (group people and staff)
+router.get('/:id/files/:index', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Submission not found' });
+    }
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    const submission = await Submission.findById(req.params.id);
+    if (!submission || !submission.files[index]) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    if (!(await canAccessGroup(req.user, submission.group))) {
+      return res.status(403).json({ message: 'You are not allowed to download this file' });
+    }
+
+    const file = submission.files[index];
+    const fullPath = path.resolve(UPLOAD_ROOT, file.path);
+    const rel = path.relative(UPLOAD_ROOT, fullPath);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ message: 'File missing on server' });
+    }
+    return res.download(fullPath, file.name, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ message: 'Could not download file' });
+      }
+    });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
 // PUT /api/submissions/:id/review (supervisor of the group): accepted or changes
 router.put('/:id/review', async (req, res) => {
   try {

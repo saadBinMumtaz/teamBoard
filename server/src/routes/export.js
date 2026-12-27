@@ -19,8 +19,18 @@ router.use(protect);
 const heading = (doc, text) => doc.moveDown().fontSize(14).fillColor('black').text(text).fontSize(10);
 const line = (doc, text) => doc.fontSize(10).text(text);
 
+function formatDate(value) {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? 'N/A' : d.toISOString().slice(0, 10);
+}
+
 function startPdf(res, filename) {
   const doc = new PDFDocument({ margin: 40 });
+  doc.on('error', () => {
+    if (!res.headersSent) res.status(500).json({ message: 'PDF generation failed' });
+    else res.end();
+  });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   doc.pipe(res);
@@ -36,14 +46,33 @@ router.get('/group/:groupId', async (req, res) => {
     if (!group) return res.status(404).json({ message: 'Group not found' });
 
     const staff = ['admin', 'coordinator'].includes(req.user.role);
-    const isSupervisor = (await getGroupRole(req.user._id, groupId)) === 'supervisor';
+    const isSupervisor =
+      req.user.role === 'supervisor' && (await getGroupRole(req.user._id, groupId)) === 'supervisor';
     if (!staff && !isSupervisor) return res.status(403).json({ message: 'Not allowed' });
 
     const tasks = await Task.find({ group: groupId }).select('status');
     const commits = await Commit.find({ group: groupId }).select('author');
-    const meetings = await Meeting.find({ group: groupId }).sort({ createdAt: 1 });
+    const meetings = await Meeting.find({ group: groupId }).sort({ date: 1 });
     const milestones = await Milestone.find({ session: group.session }).sort({ deadline: 1 });
     const submissions = await Submission.find({ group: groupId }).sort({ version: -1 });
+
+    const milestoneLines = milestones.map((m) => {
+      const last = submissions.find((s) => String(s.milestone) === String(m._id));
+      const state = last ? `${last.status}${last.isLate ? ' (late)' : ''}` : 'not submitted';
+      return `${m.name} (deadline ${formatDate(m.deadline)}): ${state}`;
+    });
+
+    const perAuthor = new Map();
+    commits.forEach((c) => {
+      const author = c.author || 'Unknown';
+      perAuthor.set(author, (perAuthor.get(author) || 0) + 1);
+    });
+
+    const meetingLines = meetings.map((m) => {
+      const when = formatDate(m.date || m.createdAt);
+      const mode = m.mode === 'online' ? 'online' : 'in person';
+      return `${when} (${mode}): ${m.agenda || 'Meeting'}`;
+    });
 
     await audit(req.user._id, 'export.group', `Exported PDF of group ${group.name}`);
 
@@ -54,25 +83,18 @@ router.get('/group/:groupId', async (req, res) => {
     line(doc, `Members: ${group.members.map((m) => m.name).join(', ')}`);
 
     heading(doc, 'Milestones');
-    milestones.forEach((m) => {
-      const last = submissions.find((s) => String(s.milestone) === String(m._id));
-      const state = last ? `${last.status}${last.isLate ? ' (late)' : ''}` : 'not submitted';
-      line(doc, `${m.name} (deadline ${m.deadline.toISOString().slice(0, 10)}): ${state}`);
-    });
+    milestoneLines.forEach((text) => line(doc, text));
 
     heading(doc, 'Contributions');
     line(doc, `Tasks: ${tasks.filter((t) => t.status === 'done').length} done of ${tasks.length}`);
-    const perAuthor = {};
-    commits.forEach((c) => { perAuthor[c.author] = (perAuthor[c.author] || 0) + 1; });
-    Object.entries(perAuthor).forEach(([author, count]) => line(doc, `${author}: ${count} commits`));
+    for (const [author, count] of perAuthor.entries()) {
+      line(doc, `${author}: ${count} commits`);
+    }
     if (commits.length === 0) line(doc, 'No commits yet');
 
     heading(doc, 'Meetings');
     line(doc, `Total meetings: ${meetings.length}`);
-    meetings.forEach((m) => {
-      const when = new Date(m.date || m.createdAt).toISOString().slice(0, 10);
-      line(doc, `${when} ${m.title || 'Meeting'}`);
-    });
+    meetingLines.forEach((text) => line(doc, text));
     doc.end();
   } catch (error) {
     if (!res.headersSent) return res.status(400).json({ message: error.message });

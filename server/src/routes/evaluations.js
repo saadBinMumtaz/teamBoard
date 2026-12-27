@@ -118,6 +118,7 @@ router.put('/marks/:markId/unlock', async (req, res) => {
 
     const mark = await Mark.findById(req.params.markId);
     if (!mark) return res.status(404).json({ message: 'Marks not found' });
+    if (!mark.submitted) return res.status(400).json({ message: 'Marks are not submitted yet' });
 
     mark.submitted = false;
     mark.unlockReason = reason;
@@ -273,25 +274,53 @@ router.post('/:id/marks', async (req, res) => {
       return res.status(403).json({ message: 'This group is not assigned to you' });
     }
 
-    const group = await Group.findById(req.body.group);
+    const group = await Group.findById(req.body?.group);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
     const students = studentsOf(group).map(String);
-    const entries = req.body.entries;
-    const submit = Boolean(req.body.submit);
+    const entries = req.body?.entries;
+    const submit = Boolean(req.body?.submit);
     if (!Array.isArray(entries) || entries.length === 0) {
       return res.status(400).json({ message: 'Please send the marks of the students' });
     }
 
+    const existingMarks = await Mark.find({
+      evaluation: evaluation._id,
+      group: group._id,
+      evaluator: req.user._id,
+    });
+    const existingByStudent = new Map(existingMarks.map((m) => [String(m.student), m]));
+
     const maxOf = Object.fromEntries(evaluation.rubric.map((row) => [row.criterion, row.maxMarks]));
+    const seenStudents = new Set();
     const cleaned = [];
     for (const entry of entries) {
-      if (!students.includes(String(entry.student))) {
+      const studentId = String(entry?.student || '');
+      if (!students.includes(studentId)) {
         return res.status(400).json({ message: 'A student is not in this group' });
       }
+      if (seenStudents.has(studentId)) {
+        return res.status(400).json({ message: 'Duplicate student in marks payload' });
+      }
+      seenStudents.add(studentId);
+
+      const old = existingByStudent.get(studentId);
+      if (old && old.submitted) {
+        return res.status(400).json({ message: 'Submitted marks are locked. Ask the coordinator to unlock them' });
+      }
+
+      const seenCriteria = new Set();
       const scores = [];
       for (const item of entry.scores || []) {
-        const marks = Number(item.marks);
         if (maxOf[item.criterion] === undefined) return res.status(400).json({ message: 'Unknown criterion' });
-        if (Number.isNaN(marks) || marks < 0 || marks > maxOf[item.criterion]) {
+        if (seenCriteria.has(item.criterion)) {
+          return res.status(400).json({ message: `Duplicate criterion ${item.criterion}` });
+        }
+        seenCriteria.add(item.criterion);
+        if (typeof item.marks === 'boolean' || item.marks === '' || item.marks === null || item.marks === undefined) {
+          return res.status(400).json({ message: `Marks for ${item.criterion} must be a number` });
+        }
+        const marks = Number(item.marks);
+        if (!Number.isFinite(marks) || marks < 0 || marks > maxOf[item.criterion]) {
           return res.status(400).json({ message: `Marks for ${item.criterion} must be from 0 to ${maxOf[item.criterion]}` });
         }
         scores.push({ criterion: item.criterion, marks });
@@ -299,20 +328,18 @@ router.post('/:id/marks', async (req, res) => {
       if (submit && scores.length !== evaluation.rubric.length) {
         return res.status(400).json({ message: 'Fill every criterion for every student before you submit' });
       }
-      cleaned.push({ student: entry.student, scores, comment: entry.comment });
+      cleaned.push({ student: entry.student, scores, comment: entry.comment, old });
     }
-    if (submit && cleaned.length !== students.length) {
+
+    const alreadySubmittedCount = existingMarks.filter((m) => m.submitted && students.includes(String(m.student))).length;
+    if (submit && alreadySubmittedCount + cleaned.length !== students.length) {
       return res.status(400).json({ message: 'Submit needs the marks of every student of the group' });
     }
 
     const saved = [];
     for (const entry of cleaned) {
       const filter = { evaluation: evaluation._id, group: group._id, student: entry.student, evaluator: req.user._id };
-      const old = await Mark.findOne(filter);
-      if (old && old.submitted) {
-        return res.status(400).json({ message: 'Submitted marks are locked. Ask the coordinator to unlock them' });
-      }
-      const mark = old || new Mark(filter);
+      const mark = entry.old || new Mark(filter);
       mark.scores = entry.scores;
       mark.comment = entry.comment;
       mark.submitted = submit;

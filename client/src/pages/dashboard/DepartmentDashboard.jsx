@@ -60,11 +60,14 @@ export default function DepartmentDashboard() {
     <div className="mx-auto max-w-6xl space-y-6 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold">Department dashboard</h1>
-        <select className="rounded border border-gray-300 px-3 py-2 text-sm" value={session} onChange={(e) => setSession(e.target.value)}>
-          {sessions.map((item) => (
-            <option key={item._id} value={item._id}>{item.name}</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-3">
+          <select className="rounded border border-gray-300 bg-white px-3 py-2 text-sm" value={session} onChange={(e) => setSession(e.target.value)}>
+            {sessions.map((item) => (
+              <option key={item._id} value={item._id}>{item.name}</option>
+            ))}
+          </select>
+          {session && <ExportButtons session={session} />}
+        </div>
       </div>
       {error && <p className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 

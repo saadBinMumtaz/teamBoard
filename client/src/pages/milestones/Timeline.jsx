@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { getMe, getTimeline, submitMilestone, reviewSubmission } from '../../api/submissions.js';
+import {
+  downloadSubmissionFile,
+  getTimeline,
+  reviewSubmission,
+  submitMilestone,
+} from '../../api/submissions.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 const badge = {
   'Not started': 'bg-gray-100 text-gray-700',
@@ -48,12 +54,32 @@ function MilestoneCard({ item, groupId, role, reload }) {
 
   async function review(decision) {
     setError('');
+    setBusy(true);
     try {
       await reviewSubmission(latest._id, { status: decision, feedback });
       setFeedback('');
       await reload();
     } catch (err) {
       setError(errorText(err, 'Could not save the review'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownload(subId, index, filename) {
+    setError('');
+    try {
+      const res = await downloadSubmissionFile(subId, index);
+      const url = window.URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename || 'submission-file';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(errorText(err, 'Could not download file'));
     }
   }
 
@@ -86,7 +112,21 @@ function MilestoneCard({ item, groupId, role, reload }) {
                 <span className="ml-2 text-xs text-gray-500">({sub.status})</span>
               </p>
               {sub.note && <p className="text-gray-700">Note: {sub.note}</p>}
-              {sub.files.length > 0 && <p className="text-gray-600">Files: {sub.files.map((f) => f.name).join(', ')}</p>}
+              {sub.files.length > 0 && (
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-gray-600">
+                  <span>Files:</span>
+                  {sub.files.map((f, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleDownload(sub._id, idx, f.name)}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-blue-700 hover:bg-blue-50"
+                    >
+                      {f.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               {sub.feedback && <p className="mt-1 text-blue-700">Supervisor: {sub.feedback}</p>}
             </div>
           ))}
@@ -97,8 +137,8 @@ function MilestoneCard({ item, groupId, role, reload }) {
         <div className="space-y-2">
           <textarea className={box} rows="2" placeholder="Feedback (needed when you request changes)" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
           <div className="flex gap-2">
-            <button onClick={() => review('accepted')} className="rounded bg-green-600 px-4 py-2 text-sm text-white">Accept</button>
-            <button onClick={() => review('changes')} className="rounded bg-orange-500 px-4 py-2 text-sm text-white">Request changes</button>
+            <button type="button" disabled={busy} onClick={() => review('accepted')} className="rounded bg-green-600 px-4 py-2 text-sm text-white disabled:opacity-50">Accept</button>
+            <button type="button" disabled={busy || !feedback.trim()} onClick={() => review('changes')} className="rounded bg-orange-500 px-4 py-2 text-sm text-white disabled:opacity-50">Request changes</button>
           </div>
         </div>
       )}
@@ -120,39 +160,36 @@ function MilestoneCard({ item, groupId, role, reload }) {
 
 export default function Timeline() {
   const { id } = useParams();
+  const { user } = useAuth();
   const [items, setItems] = useState([]);
-  const [role, setRole] = useState('');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   async function load() {
+    setError('');
     try {
       const res = await getTimeline(id);
       setItems(res.data);
     } catch (err) {
       setError(errorText(err, 'Could not load the milestones'));
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    async function start() {
-      try {
-        const me = await getMe();
-        setRole((me.data.user || me.data).role);
-      } catch (err) {
-        setError(errorText(err, 'Could not load your account'));
-      }
-      load();
-    }
-    start();
+    setLoading(true);
+    load();
   }, [id]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <h1 className="text-2xl font-semibold">Milestones</h1>
       {error && <p className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      {items.length === 0 && !error && <p className="text-sm text-gray-500">No milestones yet.</p>}
+      {loading && <p className="text-sm text-gray-500">Loading milestones...</p>}
+      {!loading && items.length === 0 && !error && <p className="text-sm text-gray-500">No milestones yet.</p>}
       {items.map((item) => (
-        <MilestoneCard key={item.milestone._id} item={item} groupId={id} role={role} reload={load} />
+        <MilestoneCard key={item.milestone._id} item={item} groupId={id} role={user?.role || ''} reload={load} />
       ))}
     </div>
   );

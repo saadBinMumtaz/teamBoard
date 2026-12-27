@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ResponsiveContainer } from 'recharts';
 import { getGroupDashboard } from '../../api/dashboard.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 function Card({ title, value, note }) {
   return (
@@ -16,19 +17,24 @@ function Card({ title, value, note }) {
 
 export default function GroupDashboard() {
   const { id } = useParams();
+  const { user } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
+    setData(null);
+    setError('');
     async function load() {
       try {
         const res = await getGroupDashboard(id);
-        setData(res.data);
+        if (active) setData(res.data);
       } catch (err) {
-        setError(err?.response?.data?.message || 'Could not load the dashboard');
+        if (active) setError(err?.response?.data?.message || 'Could not load the dashboard');
       }
     }
     load();
+    return () => { active = false; };
   }, [id]);
 
   if (error) return <p className="m-4 rounded bg-red-50 p-3 text-sm text-red-700">{error}</p>;
@@ -42,9 +48,18 @@ export default function GroupDashboard() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">{data.group.name}: dashboard</h1>
-        <Link to={`/groups/${id}/dashboard/me`} className="text-sm text-blue-600">My numbers</Link>
+        <div className="flex flex-wrap items-center gap-3">
+          {['supervisor', 'coordinator', 'admin'].includes(user?.role) && (
+            <ExportButtons groupId={id} />
+          )}
+          {['student', 'supervisor'].includes(user?.role) && (
+            <Link to={`/groups/${id}/dashboard/me`} className="text-sm text-blue-600 hover:underline">
+              {user?.role === 'supervisor' ? 'Student view' : 'My numbers'}
+            </Link>
+          )}
+        </div>
       </div>
 
       {data.imbalance && (

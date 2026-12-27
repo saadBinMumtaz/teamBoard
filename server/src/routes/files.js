@@ -1,13 +1,15 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import multer from 'multer';
 import fs from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import FileDoc from '../models/FileDoc.js';
 import Group from '../models/Group.js';
 import { protect } from '../middleware/auth.js';
-import { canAccessGroup } from '../utils/groupAccess.js';
+import { canAccessGroup, isGroupOpen } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
 
 const router = Router();
@@ -40,8 +42,9 @@ function receiveFile(req, res, next) {
 
 // POST /api/files (form data: group and file)
 router.post('/', receiveFile, async (req, res) => {
+  let writtenPath = '';
   try {
-    const groupId = req.body.group;
+    const groupId = req.body?.group;
     if (!groupId || !mongoose.isValidObjectId(groupId)) {
       return res.status(400).json({ message: 'A valid group is required' });
     }
@@ -52,16 +55,20 @@ router.post('/', receiveFile, async (req, res) => {
     if (!(await canAccessGroup(req.user, group._id))) {
       return res.status(403).json({ message: 'You are not allowed to upload to this group' });
     }
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
 
     const name = path.basename(req.file.originalname);
     const last = await FileDoc.findOne({ group: group._id, name }).sort({ version: -1 });
     const version = last ? last.version + 1 : 1;
 
     const safeName = name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const storedName = `${Date.now()}-${safeName}`;
+    const storedName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
     const folder = path.join(UPLOAD_ROOT, String(group._id));
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, storedName), req.file.buffer);
+    await fsp.mkdir(folder, { recursive: true });
+    writtenPath = path.join(folder, storedName);
+    await fsp.writeFile(writtenPath, req.file.buffer);
 
     const file = await FileDoc.create({
       group: group._id,
@@ -71,10 +78,14 @@ router.post('/', receiveFile, async (req, res) => {
       size: req.file.size,
       uploadedBy: req.user._id,
     });
+    writtenPath = '';
 
     await logActivity(group._id, req.user._id, `${req.user.name} uploaded ${name} (version ${version})`);
     return res.status(201).json(file);
   } catch (error) {
+    if (writtenPath) {
+      await fsp.unlink(writtenPath).catch(() => {});
+    }
     return res.status(400).json({ message: error.message });
   }
 });
@@ -116,10 +127,15 @@ router.get('/:id/download', async (req, res) => {
     }
 
     const fullPath = path.resolve(UPLOAD_ROOT, file.path);
-    if (!fullPath.startsWith(UPLOAD_ROOT) || !fs.existsSync(fullPath)) {
+    const rel = path.relative(UPLOAD_ROOT, fullPath);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(fullPath)) {
       return res.status(404).json({ message: 'File is missing on the server' });
     }
-    return res.download(fullPath, file.name);
+    return res.download(fullPath, file.name, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ message: 'Download failed' });
+      }
+    });
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }

@@ -10,10 +10,27 @@ import Task from './models/Task.js';
 import Activity from './models/Activity.js';
 import Announcement from './models/Announcement.js';
 import Setting from './models/Setting.js';
+import Comment from './models/Comment.js';
+import Commit from './models/Commit.js';
+import SupervisorRequest from './models/SupervisorRequest.js';
+import Notification from './models/Notification.js';
+import AuditLog from './models/AuditLog.js';
+import Meeting from './models/Meeting.js';
+import FileDoc from './models/FileDoc.js';
+import Message from './models/Message.js';
+import Submission from './models/Submission.js';
+import WeeklyReport from './models/WeeklyReport.js';
+import Evaluation from './models/Evaluation.js';
+import Mark from './models/Mark.js';
 
 const DEMO_PASSWORD = 'password123';
 
 async function seed() {
+  if (process.env.NODE_ENV === 'production' && !process.argv.includes('--force')) {
+    console.error('Refusing to wipe production database without --force flag.');
+    process.exit(1);
+  }
+
   await connectDB();
 
   await Promise.all([
@@ -26,6 +43,18 @@ async function seed() {
     Activity.deleteMany({}),
     Announcement.deleteMany({}),
     Setting.deleteMany({}),
+    Comment.deleteMany({}),
+    Commit.deleteMany({}),
+    SupervisorRequest.deleteMany({}),
+    Notification.deleteMany({}),
+    AuditLog.deleteMany({}),
+    Meeting.deleteMany({}),
+    FileDoc.deleteMany({}),
+    Message.deleteMany({}),
+    Submission.deleteMany({}),
+    WeeklyReport.deleteMany({}),
+    Evaluation.deleteMany({}),
+    Mark.deleteMany({}),
   ]);
 
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);

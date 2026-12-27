@@ -28,31 +28,45 @@ router.get('/', protect, async (req, res) => {
   try {
     res.json(await readAll());
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Could not load settings' });
   }
 });
 
-// save settings (admin)
+// save settings (admin) - validate all keys before persisting any change
 router.put('/', protect, allowRoles('admin'), async (req, res) => {
   try {
+    const body = req.body ?? {};
+    const updates = {};
+
     for (const key of Object.keys(defaults)) {
-      let value = req.body[key];
-      if (value === undefined) continue;
+      const raw = body[key];
+      if (raw === undefined) continue;
 
       if (typeof defaults[key] === 'number') {
-        value = Number(value);
-        if (isNaN(value) || value <= 0) {
-          return res.status(400).json({ message: key + ' must be a number above 0' });
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num <= 0) {
+          return res.status(400).json({ message: `${key} must be a valid number above 0` });
         }
+        if (key === 'imbalancePercent' && num > 100) {
+          return res.status(400).json({ message: 'imbalancePercent cannot exceed 100' });
+        }
+        updates[key] = num;
+      } else {
+        if (typeof raw !== 'string' || !raw.trim()) {
+          return res.status(400).json({ message: `${key} must be a non-empty text value` });
+        }
+        updates[key] = raw.trim();
       }
+    }
 
+    for (const [key, value] of Object.entries(updates)) {
       await Setting.findOneAndUpdate({ key }, { value }, { upsert: true });
     }
 
-    await audit(req.user._id, 'change settings', JSON.stringify(req.body));
+    await audit(req.user._id, 'change settings', JSON.stringify(updates));
     res.json(await readAll());
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Could not save settings' });
   }
 });
 

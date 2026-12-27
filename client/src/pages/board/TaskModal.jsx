@@ -69,7 +69,7 @@ export default function TaskModal({ groupId, taskId, group, onClose, onChanged }
         {canComment && <form onSubmit={sendComment} className="flex gap-2"><input required value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a comment" className="min-w-0 flex-1 rounded border p-2" /><button disabled={busy} className="rounded bg-blue-600 px-3 text-white">Send</button></form>}
       </section>
       <section><h3 className="font-semibold">Recent activity</h3>{!activity.length && <p>No recent activity.</p>}<ul className="list-disc pl-5">{activity.map(a => <li key={a._id}>{a.text} · {a.user?.name || 'User'}</li>)}</ul></section>
-      {task.commits?.length > 0 && <section><h3 className="font-semibold">Linked commits</h3>{task.commits.map(c => <a key={c._id} href={c.url} target="_blank" rel="noreferrer" className="block text-blue-700 underline">{c.sha} {c.message} · {c.author}</a>)}</section>}
+      {task.commits?.length > 0 && <section className="space-y-1.5"><h3 className="font-semibold">Linked commits</h3>{task.commits.map(c => <div key={c._id} className="rounded bg-slate-50 px-3 py-2 text-sm flex flex-wrap items-center justify-between gap-2"><a href={c.url || '#'} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline"><code className="font-mono text-xs mr-1.5">{c.sha?.slice(0, 7)}</code>{c.message}</a><span className="text-xs text-slate-500">{c.author}</span></div>)}</section>}
     </div>}
   </Modal>;
 }

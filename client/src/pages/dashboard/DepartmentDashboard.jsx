@@ -1,3 +1,4 @@
+import ExportButtons from './ExportButtons.jsx';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getSessions, getDepartmentDashboard } from '../../api/dashboard.js';

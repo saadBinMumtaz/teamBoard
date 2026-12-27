@@ -6,6 +6,7 @@ import { getGroup } from '../../api/groups.js';
 import { listTasks, createTask, moveTask } from '../../api/tasks.js';
 import Modal from '../../components/common/Modal.jsx';
 import TaskModal from './TaskModal.jsx';
+import useGroupSocket from '../../hooks/useGroupSocket.js';
 
 const columns = [['todo', 'To do'], ['inprogress', 'In progress'], ['review', 'Review'], ['done', 'Done']];
 
@@ -48,6 +49,7 @@ export default function Board() {
     } catch (e) { setError(e.response?.data?.message || 'Could not load board'); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  useGroupSocket(id, 'task:changed', load);
   const student = user?.role === 'student' && group?.members?.some(m => String(m._id || m) === String(user?._id));
   const canCreate = student || (user?.role === 'supervisor' && String(group?.supervisor?._id || group?.supervisor) === String(user?._id));
   async function onDragEnd(event) {

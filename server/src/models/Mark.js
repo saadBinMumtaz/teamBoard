@@ -14,4 +14,6 @@ const schema = new mongoose.Schema(
   { timestamps: true }
 );
 
+schema.index({ evaluation: 1, group: 1, student: 1, evaluator: 1 }, { unique: true });
+
 export default mongoose.model('Mark', schema);

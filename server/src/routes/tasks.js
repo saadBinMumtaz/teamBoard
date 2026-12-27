@@ -4,7 +4,7 @@ import Milestone from '../models/Milestone.js';
 import Task from '../models/Task.js';
 import Commit from '../models/Commit.js';
 import { protect } from '../middleware/auth.js';
-import { canAccessGroup, getGroupRole } from '../utils/groupAccess.js';
+import { canAccessGroup, getGroupRole, isGroupOpen } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
 import { notify } from '../utils/notify.js';
 import { emitToGroup } from '../utils/socket.js';
@@ -61,6 +61,7 @@ router.post('/', async (req, res) => {
     }
     const group = await Group.findById(groupId);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
     if (!(await taskRole(req.user, group._id))) {
       return res.status(403).json({ message: 'Only group members and their supervisor can create tasks' });
     }
@@ -102,6 +103,7 @@ router.get('/', async (req, res) => {
     if (!groupId) return res.status(400).json({ message: 'Group is required' });
     const group = await Group.findById(groupId);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
     if (!(await canAccessGroup(req.user, groupId))) {
       return res.status(403).json({ message: 'You cannot view tasks for this group' });
     }
@@ -132,6 +134,7 @@ router.put('/:id/review', async (req, res) => {
     if (result === 'return' && !note?.trim()) return res.status(400).json({ message: 'A note is required when returning a task' });
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
+    if (!(await isGroupOpen(task.group))) return res.status(400).json({ message: 'This session is closed' });
     const role = await getGroupRole(req.user._id, task.group);
     if (req.user.role !== 'supervisor' || role !== 'supervisor') return res.status(403).json({ message: 'Only the group supervisor can review tasks' });
     if (task.status !== 'review' || !task.needsApproval) return res.status(400).json({ message: 'Task must be awaiting approval in review' });
@@ -150,6 +153,7 @@ router.put('/:id/move', async (req, res) => {
     }
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
+    if (!(await isGroupOpen(task.group))) return res.status(400).json({ message: 'This session is closed' });
     const role = await taskRole(req.user, task.group);
     if (!['leader', 'member'].includes(role)) {
       return res.status(403).json({ message: 'Only group students can move tasks' });
@@ -178,6 +182,7 @@ router.put('/:id', async (req, res) => {
 
     const group = await Group.findById(task.group);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
 
     const body = req.body ?? {};
     const fields = ['title', 'description', 'priority', 'assignee', 'dueDate', 'milestone', 'needsApproval'];

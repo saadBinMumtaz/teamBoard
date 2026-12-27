@@ -16,6 +16,7 @@ export default function Proposal() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
+    setError('');
     try {
       const [g, p] = await Promise.all([getGroup(id), listProposals(id)]);
       setGroup(g.data);
@@ -43,7 +44,10 @@ export default function Proposal() {
   return <section className="space-y-5">
     <h2 className="text-xl font-bold">Project proposal</h2>
     {error && <p role="alert" className="text-red-700">{error}</p>}
-    {isStudent && group?.supervisor && group.status !== 'approved' && <form onSubmit={submit} className="space-y-3 rounded-xl border bg-white p-4">
+    {isStudent &&
+      group?.supervisor &&
+      !['approved', 'completed'].includes(group.status) &&
+      (!latest || ['changes', 'rejected'].includes(latest.status)) && <form onSubmit={submit} className="space-y-3 rounded-xl border bg-white p-4">
       <h3 className="font-semibold">Submit a version</h3>
       <label className="block">Title<input required {...field('title')} className="block w-full rounded border p-2" /></label>
       <label className="block">Abstract<textarea required {...field('abstract')} className="block w-full rounded border p-2" /></label>

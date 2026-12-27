@@ -8,8 +8,11 @@ const schema = new mongoose.Schema(
     remarks: { type: String },
     signedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     signedAt: { type: Date },
+    overdueNotified: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
+
+schema.index({ group: 1, weekStart: 1 }, { unique: true });
 
 export default mongoose.model('WeeklyReport', schema);

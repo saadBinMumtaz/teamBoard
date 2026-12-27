@@ -87,10 +87,14 @@ router.get('/group/:groupId', async (req, res) => {
       commits: counts[String(student._id)],
     }));
 
-    // Imbalance: one student finished more than the allowed percent of the done tasks
+    // Imbalance: one student finished more than the allowed percent of student-assigned done tasks
     const imbalancePercent = Number(await getSetting('imbalancePercent', 50)) || 50;
+    const assignedDoneTotal = perStudent.reduce((sum, s) => sum + s.tasksDone, 0);
     const topDone = Math.max(0, ...perStudent.map((student) => student.tasksDone));
-    const imbalance = doneTasks.length >= 3 && (topDone / doneTasks.length) * 100 > imbalancePercent;
+    const imbalance =
+      students.length >= 2 &&
+      assignedDoneTotal >= 3 &&
+      (topDone / assignedDoneTotal) * 100 > imbalancePercent;
 
     return res.json({
       group: { _id: group._id, name: group.name },
@@ -199,7 +203,7 @@ router.get('/department', async (req, res) => {
       byStatus[group.status] = (byStatus[group.status] || 0) + 1;
     });
 
-    const supervisors = await User.find({ role: 'supervisor' }).select('name');
+    const supervisors = await User.find({ role: 'supervisor', isActive: true }).select('name');
     const supervisorLoad = supervisors.map((supervisor) => ({
       _id: supervisor._id,
       name: supervisor.name,
@@ -208,11 +212,19 @@ router.get('/department', async (req, res) => {
     }));
 
     const running = groups.filter((group) => group.status !== 'forming');
-    const accepted = await Submission.find({ group: { $in: running.map((group) => group._id) }, status: 'accepted' }).select('milestone');
+    const accepted = await Submission.find({
+      group: { $in: running.map((group) => group._id) },
+      status: 'accepted',
+    }).select('group milestone');
     const milestones = await Milestone.find({ session: session._id }).sort({ deadline: 1 });
     const now = new Date();
     const progress = milestones.map((milestone) => {
-      const done = accepted.filter((item) => String(item.milestone) === String(milestone._id)).length;
+      const doneGroups = new Set(
+        accepted
+          .filter((item) => String(item.milestone) === String(milestone._id))
+          .map((item) => String(item.group))
+      );
+      const done = doneGroups.size;
       return {
         _id: milestone._id,
         name: milestone.name,

@@ -10,6 +10,7 @@ import Task from '../models/Task.js';
 import Commit from '../models/Commit.js';
 import Meeting from '../models/Meeting.js';
 import User from '../models/User.js';
+import Session from '../models/Session.js';
 import { protect } from '../middleware/auth.js';
 import { notify } from '../utils/notify.js';
 import { audit } from '../utils/audit.js';
@@ -38,8 +39,11 @@ function isAssigned(evaluation, userId, groupId) {
 router.post('/', async (req, res) => {
   try {
     if (!isCoordinator(req)) return res.status(403).json({ message: 'Only the coordinator can create an evaluation' });
-    const { session, name, type, rubric } = req.body;
+    const { session, name, type, rubric } = req.body ?? {};
     if (!validId(session)) return res.status(400).json({ message: 'A valid session is required' });
+    if (!(await Session.exists({ _id: session }))) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
     if (!name?.trim()) return res.status(400).json({ message: 'A name is required' });
     if (!['mid', 'final'].includes(type)) return res.status(400).json({ message: 'Type must be mid or final' });
     if (!Array.isArray(rubric) || rubric.length === 0) {
@@ -47,12 +51,18 @@ router.post('/', async (req, res) => {
     }
 
     const cleanRubric = [];
+    const seenNames = new Set();
     for (const row of rubric) {
       const criterion = row?.criterion?.trim();
       const maxMarks = Number(row?.maxMarks);
-      if (!criterion || !(maxMarks > 0)) {
+      if (!criterion || !Number.isFinite(maxMarks) || !(maxMarks > 0)) {
         return res.status(400).json({ message: 'Each rubric row needs a criterion and max marks above 0' });
       }
+      const key = criterion.toLowerCase();
+      if (seenNames.has(key)) {
+        return res.status(400).json({ message: `Duplicate rubric criterion: ${criterion}` });
+      }
+      seenNames.add(key);
       cleanRubric.push({ criterion, maxMarks });
     }
 
@@ -86,11 +96,15 @@ router.get('/mine', async (req, res) => {
     for (const evaluation of evaluations) {
       for (const panel of evaluation.panels) {
         if (!panel.evaluators.some((e) => sameId(e, me))) continue;
-        const groups = await Group.find({ _id: { $in: panel.groups } }).select('name');
+        const groups = await Group.find({ _id: { $in: panel.groups } }).select('name members supervisor');
         for (const group of groups) {
+          const studentCount = studentsOf(group).length;
           const mine = marks.filter((m) => sameId(m.evaluation, evaluation._id) && sameId(m.group, group._id));
           let state = 'Not started';
-          if (mine.length > 0) state = mine.every((m) => m.submitted) ? 'Submitted' : 'Draft';
+          if (mine.length > 0) {
+            const submittedCount = mine.filter((m) => m.submitted).length;
+            state = studentCount > 0 && submittedCount === studentCount ? 'Submitted' : 'Draft';
+          }
           rows.push({
             evaluation: { _id: evaluation._id, name: evaluation.name, type: evaluation.type },
             group: { _id: group._id, name: group.name },
@@ -140,24 +154,36 @@ router.put('/:id/panels', async (req, res) => {
     const evaluation = await Evaluation.findById(req.params.id);
     if (!evaluation) return res.status(404).json({ message: 'Evaluation not found' });
 
-    const panels = req.body.panels;
+    const panels = req.body?.panels;
     if (!Array.isArray(panels)) return res.status(400).json({ message: 'Panels must be a list' });
 
     const clean = [];
     for (const panel of panels) {
-      const evaluators = panel?.evaluators || [];
-      const groups = panel?.groups || [];
+      if (!Array.isArray(panel?.evaluators) || !Array.isArray(panel?.groups)) {
+        return res.status(400).json({ message: 'Each panel needs evaluator and group lists' });
+      }
+      const evaluators = [...new Set(panel.evaluators.map(String))];
+      const groups = [...new Set(panel.groups.map(String))];
       if (evaluators.length === 0 || groups.length === 0) {
         return res.status(400).json({ message: 'Each panel needs evaluators and groups' });
       }
       if (![...evaluators, ...groups].every(validId)) {
         return res.status(400).json({ message: 'A panel has an invalid id' });
       }
-      if ((await User.countDocuments({ _id: { $in: evaluators } })) !== evaluators.length) {
-        return res.status(400).json({ message: 'An evaluator was not found' });
+      const staffCount = await User.countDocuments({
+        _id: { $in: evaluators },
+        role: { $in: ['supervisor', 'coordinator', 'admin'] },
+        isActive: true,
+      });
+      if (staffCount !== evaluators.length) {
+        return res.status(400).json({ message: 'All evaluators must be active staff members' });
       }
-      if ((await Group.countDocuments({ _id: { $in: groups } })) !== groups.length) {
-        return res.status(400).json({ message: 'A group was not found' });
+      const groupCount = await Group.countDocuments({
+        _id: { $in: groups },
+        session: evaluation.session,
+      });
+      if (groupCount !== groups.length) {
+        return res.status(400).json({ message: 'All groups must belong to this evaluation session' });
       }
       clean.push({ evaluators, groups, date: panel.date, time: panel.time, room: panel.room });
     }

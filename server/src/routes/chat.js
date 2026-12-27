@@ -131,10 +131,23 @@ router.post('/read/:groupId', async (req, res) => {
     }
 
     const me = req.user._id;
-    const result = await Message.updateMany(
-      { group: group._id, from: { $ne: me }, readBy: { $ne: me }, $or: [{ to: null }, { to: me }] },
-      { $addToSet: { readBy: me } }
-    );
+    const withUser = req.query.with;
+    const filter = {
+      group: group._id,
+      from: { $ne: me },
+      readBy: { $ne: me },
+      deleted: { $ne: true },
+    };
+    if (withUser && mongoose.isValidObjectId(withUser)) {
+      filter.from = withUser;
+      filter.to = me;
+    } else if (withUser === 'group') {
+      filter.to = null;
+    } else {
+      filter.$or = [{ to: null }, { to: me }];
+    }
+
+    const result = await Message.updateMany(filter, { $addToSet: { readBy: me } });
     return res.json({ updated: result.modifiedCount });
   } catch (error) {
     return res.status(400).json({ message: error.message });
@@ -231,7 +244,13 @@ router.delete('/:messageId', async (req, res) => {
     await audit(req.user._id, 'chat.delete', `Deleted message ${message._id} in group ${message.group}`);
 
     const saved = await withDetails(Message.findById(message._id));
-    return res.json(clean(saved));
+    const cleaned = clean(saved);
+    if (message.to) {
+      emitToUser(String(message.to), 'chat:new', cleaned);
+    } else {
+      emitToGroup(String(message.group), 'chat:new', cleaned);
+    }
+    return res.json(cleaned);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }

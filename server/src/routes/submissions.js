@@ -9,7 +9,7 @@ import Milestone from '../models/Milestone.js';
 import Group from '../models/Group.js';
 import Task from '../models/Task.js';
 import { protect } from '../middleware/auth.js';
-import { canAccessGroup, getGroupRole } from '../utils/groupAccess.js';
+import { canAccessGroup, getGroupRole, isGroupOpen } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
 import { notify } from '../utils/notify.js';
 
@@ -100,13 +100,16 @@ router.get('/timeline/:groupId', async (req, res) => {
 // POST /api/submissions (form data: milestone, group, note, files). Leader and members only
 router.post('/', receiveFiles, async (req, res) => {
   try {
-    const { milestone: milestoneId, group: groupId, note } = req.body;
+    const { milestone: milestoneId, group: groupId, note } = req.body ?? {};
     if (!mongoose.isValidObjectId(milestoneId) || !mongoose.isValidObjectId(groupId)) {
       return res.status(400).json({ message: 'A valid milestone and group are required' });
     }
     const group = await Group.findById(groupId);
     const milestone = await Milestone.findById(milestoneId);
     if (!group || !milestone) return res.status(404).json({ message: 'Group or milestone not found' });
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
 
     const role = await getGroupRole(req.user._id, group._id);
     if (role !== 'leader' && role !== 'member') {
@@ -121,9 +124,17 @@ router.post('/', receiveFiles, async (req, res) => {
       return res.status(400).json({ message: 'This milestone needs at least one file' });
     }
 
-    const last = await Submission.findOne({ group: group._id, milestone: milestone._id }).sort({ version: -1 });
-    if (last && last.status === 'accepted') {
+    const alreadyAccepted = await Submission.exists({
+      group: group._id,
+      milestone: milestone._id,
+      status: 'accepted',
+    });
+    if (alreadyAccepted) {
       return res.status(400).json({ message: 'This milestone is already accepted' });
+    }
+    const last = await Submission.findOne({ group: group._id, milestone: milestone._id }).sort({ version: -1 });
+    if (last && last.status === 'submitted') {
+      return res.status(400).json({ message: 'Wait for your supervisor to review the current submission first' });
     }
 
     const folder = path.join(UPLOAD_ROOT, 'submissions', String(group._id));
@@ -156,6 +167,40 @@ router.post('/', receiveFiles, async (req, res) => {
   }
 });
 
+// GET /api/submissions/:id/files/:index (group people and staff)
+router.get('/:id/files/:index', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Submission not found' });
+    }
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    const submission = await Submission.findById(req.params.id);
+    if (!submission || !submission.files[index]) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    if (!(await canAccessGroup(req.user, submission.group))) {
+      return res.status(403).json({ message: 'You are not allowed to download this file' });
+    }
+
+    const file = submission.files[index];
+    const fullPath = path.resolve(UPLOAD_ROOT, file.path);
+    const rel = path.relative(UPLOAD_ROOT, fullPath);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ message: 'File missing on server' });
+    }
+    return res.download(fullPath, file.name, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ message: 'Could not download file' });
+      }
+    });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
 // PUT /api/submissions/:id/review (supervisor of the group): accepted or changes
 router.put('/:id/review', async (req, res) => {
   try {
@@ -169,8 +214,11 @@ router.put('/:id/review', async (req, res) => {
     if (req.user.role !== 'supervisor' || !group || !sameId(group.supervisor, req.user._id)) {
       return res.status(403).json({ message: 'Only the supervisor of this group can review' });
     }
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
 
-    const { status, feedback } = req.body;
+    const { status, feedback } = req.body ?? {};
     if (!['accepted', 'changes'].includes(status)) {
       return res.status(400).json({ message: 'Status must be accepted or changes' });
     }
@@ -179,6 +227,16 @@ router.put('/:id/review', async (req, res) => {
     }
     if (submission.status !== 'submitted') {
       return res.status(400).json({ message: 'This submission is already reviewed' });
+    }
+    const latest = await Submission.findOne({
+      group: submission.group,
+      milestone: submission.milestone,
+    }).sort({ version: -1 });
+    if (!latest || String(latest._id) !== String(submission._id)) {
+      return res.status(400).json({ message: 'Only the latest submission version can be reviewed' });
+    }
+    if (await Submission.exists({ group: submission.group, milestone: submission.milestone, status: 'accepted' })) {
+      return res.status(400).json({ message: 'This milestone is already accepted' });
     }
 
     submission.status = status;

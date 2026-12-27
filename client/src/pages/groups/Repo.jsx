@@ -24,11 +24,16 @@ function Repo() {
   const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '');
 
   useEffect(() => {
+    let active = true;
     async function load() {
       setLoading(true);
       setError('');
+      setSuccess('');
+      setWebhookUrl('');
+      setSecret('');
       try {
         const res = await getGroup(id);
+        if (!active) return;
         setGroup(res.data);
         setRepoUrl(res.data.repoUrl || '');
         if (res.data.repoUrl) {
@@ -38,12 +43,13 @@ function Repo() {
           setSecret(res.data.githubSecret);
         }
       } catch (err) {
-        setError(err.response?.data?.message || 'Could not load repository settings.');
+        if (active) setError(err.response?.data?.message || 'Could not load repository settings.');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
     load();
+    return () => { active = false; };
   }, [id, apiBase]);
 
   const isLeader = String(group?.leader?._id || group?.leader) === String(user?._id);

@@ -17,6 +17,7 @@ export default function Meetings() {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [busy, setBusy] = useState(false);
   const [madeTasks, setMadeTasks] = useState({});
 
   async function loadMeetings() {
@@ -63,6 +64,7 @@ export default function Meetings() {
     e.preventDefault();
     setError('');
     setInfo('');
+    setBusy(true);
     try {
       const items = form.actionItems
         .filter((item) => item.text.trim())
@@ -73,15 +75,20 @@ export default function Meetings() {
       loadMeetings();
     } catch (err) {
       setError(errorText(err, 'Could not log the meeting'));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function turnIntoTask(meeting, item, index) {
     setError('');
+    const key = `${meeting._id}-${index}`;
+    setMadeTasks((old) => ({ ...old, [key]: 'busy' }));
     try {
-      await makeTask({ group: id, title: item.text, assignee: item.assignee?._id || item.assignee || undefined, dueDate: item.dueDate || undefined });
-      setMadeTasks((old) => ({ ...old, [`${meeting._id}-${index}`]: true }));
+      await makeTask({ groupId: id, title: item.text, assignee: item.assignee?._id || item.assignee || undefined, dueDate: item.dueDate || undefined });
+      setMadeTasks((old) => ({ ...old, [key]: true }));
     } catch (err) {
+      setMadeTasks((old) => ({ ...old, [key]: false }));
       setError(errorText(err, 'Could not make the task'));
     }
   }
@@ -136,7 +143,7 @@ export default function Meetings() {
               + Add action item
             </button>
           </div>
-          <button type="submit" className="rounded bg-blue-600 px-4 py-2 text-sm text-white">Save meeting</button>
+          <button type="submit" disabled={busy} className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50">{busy ? 'Saving...' : 'Save meeting'}</button>
         </form>
       )}
 
@@ -162,11 +169,15 @@ export default function Meetings() {
                     </span>
                     {isSupervisor && (
                       <button
-                        disabled={madeTasks[`${meeting._id}-${index}`]}
+                        disabled={Boolean(madeTasks[`${meeting._id}-${index}`])}
                         onClick={() => turnIntoTask(meeting, item, index)}
                         className="rounded bg-green-600 px-3 py-1 text-xs text-white disabled:bg-gray-400"
                       >
-                        {madeTasks[`${meeting._id}-${index}`] ? 'Task made' : 'Make task'}
+                        {madeTasks[`${meeting._id}-${index}`] === true
+                          ? 'Task made'
+                          : madeTasks[`${meeting._id}-${index}`] === 'busy'
+                            ? 'Creating...'
+                            : 'Make task'}
                       </button>
                     )}
                   </li>

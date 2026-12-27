@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import Group from '../models/Group.js';
 import Session from '../models/Session.js';
+import SupervisorRequest from '../models/SupervisorRequest.js';
 import Task from '../models/Task.js';
 import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
-import { canAccessGroup } from '../utils/groupAccess.js';
+import { canAccessGroup, isGroupOpen } from '../utils/groupAccess.js';
 import { logActivity } from '../utils/activity.js';
 import { notify } from '../utils/notify.js';
 import { audit } from '../utils/audit.js';
@@ -83,6 +85,9 @@ router.post('/join', async (req, res) => {
 
     const group = await Group.findOne({ inviteCode: code }).populate('session');
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!group.session || group.session.status !== 'open' || group.status === 'completed') {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
     if (group.status === 'approved') {
       return res.status(400).json({ message: 'This group is already approved' });
     }
@@ -142,6 +147,7 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id)
+      .select('+githubSecret')
       .populate('session', 'name status')
       .populate('leader', 'name email')
       .populate('members', 'name email')
@@ -150,7 +156,11 @@ router.get('/:id', async (req, res) => {
     if (!(await canAccessGroup(req.user, group._id))) {
       return res.status(403).json({ message: 'You are not allowed to view this group' });
     }
-    return res.json(group);
+    const obj = group.toObject();
+    if (String(group.leader?._id || group.leader) !== String(req.user._id)) {
+      delete obj.githubSecret;
+    }
+    return res.json(obj);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
@@ -160,6 +170,9 @@ router.post('/:id/members', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id).populate('session');
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!group.session || group.session.status !== 'open' || group.status === 'completed') {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
     if (String(group.leader) !== String(req.user._id) && req.user.role !== 'coordinator') {
       return res.status(403).json({ message: 'Only the group leader can add members' });
     }
@@ -196,11 +209,20 @@ router.put('/:id/supervisor', async (req, res) => {
     if (!['admin', 'coordinator'].includes(req.user.role)) return res.status(403).json({ message: 'Only staff can assign a supervisor' });
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
-    const supervisor = await User.findOne({ _id: req.body.supervisorId, role: 'supervisor', isActive: true });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
+    const supervisorId = req.body?.supervisorId;
+    if (typeof supervisorId !== 'string' || !mongoose.isValidObjectId(supervisorId)) {
+      return res.status(400).json({ message: 'A valid supervisor is required' });
+    }
+    const supervisor = await User.findOne({ _id: supervisorId, role: 'supervisor', isActive: true });
     if (!supervisor) return res.status(404).json({ message: 'Active supervisor not found' });
     group.supervisor = supervisor._id;
     if (group.status === 'forming') group.status = 'pending';
     await group.save();
+    await SupervisorRequest.updateMany(
+      { group: group._id, status: 'pending' },
+      { $set: { status: 'declined', reason: 'Group already assigned a supervisor' } }
+    );
     await notify(supervisor._id, 'You were assigned to ' + group.name, '/groups/' + group._id);
     await notify(group.leader, 'A supervisor was assigned to ' + group.name, '/groups/' + group._id);
     await audit(req.user._id, 'assign supervisor', group.name + ': ' + supervisor.email);
@@ -214,6 +236,7 @@ router.delete('/:id/members/:userId', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
     const coordinator = req.user.role === 'coordinator';
     if (!coordinator && String(group.leader) !== String(req.user._id)) return res.status(403).json({ message: 'Only the leader or coordinator can remove a member' });
     if (!coordinator && group.status === 'approved') return res.status(400).json({ message: 'Approved group members cannot be removed by the leader' });
@@ -222,6 +245,7 @@ router.delete('/:id/members/:userId', async (req, res) => {
     if (!member) return res.status(404).json({ message: 'Member not found in this group' });
     group.members = group.members.filter(id => String(id) !== req.params.userId);
     await group.save();
+    await Task.updateMany({ group: group._id, assignee: member }, { $unset: { assignee: 1 } });
     await logActivity(group._id, req.user._id, 'A member was removed from the group');
     await notify(member, 'You were removed from ' + group.name, '/groups');
     if (coordinator) await audit(req.user._id, 'remove group member', group.name);
@@ -235,8 +259,9 @@ router.put('/:id/leader', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
     if (String(group.leader) !== String(req.user._id)) return res.status(403).json({ message: 'Only the current leader can hand over leadership' });
-    const nextLeader = group.members.find(id => String(id) === String(req.body.userId));
+    const nextLeader = group.members.find(id => String(id) === String(req.body?.userId));
     if (!nextLeader || String(nextLeader) === String(req.user._id)) return res.status(400).json({ message: 'Choose another current group member' });
     if (group.status === 'approved') return res.status(400).json({ message: 'Leadership cannot be changed after approval' });
     group.leader = nextLeader;
@@ -253,6 +278,7 @@ router.put('/:id/repo', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) return res.status(400).json({ message: 'This session is closed' });
     if (String(group.leader) !== String(req.user._id)) {
       return res.status(403).json({ message: 'Only the group leader can connect a repository' });
     }

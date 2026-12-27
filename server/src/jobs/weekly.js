@@ -7,25 +7,42 @@ import { createReport } from '../routes/reports.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// Makes a report for every active group, then warns about reports that stay unsigned
+// Makes a report for every active group, then warns about reports unsigned after 7 days
 export async function makeWeeklyReports() {
   try {
     const groups = await Group.find({ status: 'approved' });
     for (const group of groups) {
-      await createReport(group);
+      try {
+        await createReport(group);
+      } catch (err) {
+        console.log(`weekly report error (${group._id}): ${err.message}`);
+      }
     }
 
-    const now = Date.now();
+    const cutoff = new Date(Date.now() - 6.5 * DAY);
     const unsigned = await WeeklyReport.find({
       signedAt: null,
-      createdAt: { $lte: new Date(now - 7 * DAY), $gt: new Date(now - 14 * DAY) },
+      overdueNotified: { $ne: true },
+      createdAt: { $lte: cutoff },
     });
+
     for (const report of unsigned) {
-      const group = await Group.findById(report.group);
-      if (!group) continue;
-      const session = await Session.findById(group.session);
-      for (const coordinator of session?.coordinators || []) {
-        await notify(coordinator, `The weekly report of ${group.name} is not signed yet`, `/groups/${group._id}/reports`, false);
+      try {
+        const group = await Group.findById(report.group);
+        if (!group || group.status !== 'approved') continue;
+        const session = await Session.findById(group.session);
+        for (const coordinator of session?.coordinators || []) {
+          await notify(
+            coordinator,
+            `The weekly report of ${group.name} is not signed yet`,
+            `/groups/${group._id}/reports`,
+            false
+          );
+        }
+        report.overdueNotified = true;
+        await report.save();
+      } catch (err) {
+        console.log(`weekly reminder error (${report._id}): ${err.message}`);
       }
     }
   } catch (error) {

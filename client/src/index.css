@@ -1,1 +1,9 @@
 @import "tailwindcss";
+
+@layer base {
+  *,
+  ::after,
+  ::before {
+    border-color: var(--color-slate-200);
+  }
+}

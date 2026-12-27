@@ -39,6 +39,7 @@ function Notifications() {
         setItems((prev) =>
           prev.map((n) => (n._id === item._id ? { ...n, read: true } : n))
         );
+        window.dispatchEvent(new Event('notifications:changed'));
       }
       if (item.link) {
         navigate(item.link);
@@ -53,6 +54,7 @@ function Notifications() {
     try {
       await markAllNotificationsRead();
       setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+      window.dispatchEvent(new Event('notifications:changed'));
     } catch (err) {
       setError(err.response?.data?.message || 'Could not mark notifications as read.');
     }

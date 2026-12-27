@@ -12,7 +12,7 @@ const schema = new mongoose.Schema(
     title: { type: String },
     description: { type: String },
     repoUrl: { type: String },
-    githubSecret: { type: String },
+    githubSecret: { type: String, select: false },
     taskCounter: { type: Number, default: 0 },
   },
   { timestamps: true }

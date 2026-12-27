@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getNotifications } from '../../api/notifications.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
-function Topbar() {
+function Topbar({ onMenuClick }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -25,9 +25,11 @@ function Topbar() {
 
     fetchUnread();
     const timer = setInterval(fetchUnread, 30000);
+    window.addEventListener('notifications:changed', fetchUnread);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener('notifications:changed', fetchUnread);
     };
   }, [user]);
 
@@ -37,8 +39,22 @@ function Topbar() {
   }
 
   return (
-    <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between">
-      <div className="text-sm text-slate-500">FYP Management System</div>
+    <header className="h-14 bg-white border-b border-slate-200 px-4 md:px-6 flex items-center justify-between">
+      <div className="flex items-center gap-3">
+        {onMenuClick && (
+          <button
+            type="button"
+            onClick={onMenuClick}
+            className="md:hidden rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+            aria-label="Open menu"
+          >
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+        )}
+        <div className="text-sm text-slate-500">FYP Management System</div>
+      </div>
 
       <div className="flex items-center gap-4">
         <Link

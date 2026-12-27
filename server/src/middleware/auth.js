@@ -13,7 +13,7 @@ export async function protect(req, res, next) {
     const token = header.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    const user = await User.findById(decoded.id).select('-password');
+    const user = await User.findById(decoded.id).select('-password -resetToken -resetExpires');
     if (!user || !user.isActive) {
       return res.status(401).json({ message: 'Please log in again' });
     }

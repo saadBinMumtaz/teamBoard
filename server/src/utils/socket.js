@@ -1,5 +1,6 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import { canAccessGroup } from './groupAccess.js';
 
@@ -7,12 +8,11 @@ let io = null;
 
 // Attach Socket.io to the HTTP server with JWT auth and group rooms
 export function setupSocket(server) {
-  io = new Server(server, {
-    cors: {
-      origin: process.env.CLIENT_URL || '*',
-      credentials: true,
-    },
-  });
+  const cors = process.env.CLIENT_URL
+    ? { origin: process.env.CLIENT_URL, credentials: true }
+    : { origin: '*' };
+
+  io = new Server(server, { cors });
 
   io.use(async (socket, next) => {
     try {
@@ -25,7 +25,7 @@ export function setupSocket(server) {
       }
 
       const decoded = jwt.verify(raw, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.id).select('-password');
+      const user = await User.findById(decoded.id).select('-password -resetToken -resetExpires');
       if (!user || !user.isActive) {
         return next(new Error('Invalid or inactive user'));
       }
@@ -42,13 +42,24 @@ export function setupSocket(server) {
 
     socket.on('joinGroup', async (groupId) => {
       try {
-        if (!groupId) return;
-        const allowed = await canAccessGroup(socket.user, groupId);
+        if (typeof groupId !== 'string' || !mongoose.isValidObjectId(groupId)) return;
+        const freshUser = await User.findById(socket.user._id).select('role isActive');
+        if (!freshUser || !freshUser.isActive) {
+          socket.disconnect(true);
+          return;
+        }
+        const allowed = await canAccessGroup(freshUser, groupId);
         if (allowed) {
           socket.join(`group:${groupId}`);
         }
       } catch {
         // ignore invalid group ids
+      }
+    });
+
+    socket.on('leaveGroup', (groupId) => {
+      if (typeof groupId === 'string' && mongoose.isValidObjectId(groupId)) {
+        socket.leave(`group:${groupId}`);
       }
     });
   });

@@ -10,6 +10,7 @@ import Task from '../models/Task.js';
 import Commit from '../models/Commit.js';
 import Meeting from '../models/Meeting.js';
 import User from '../models/User.js';
+import Session from '../models/Session.js';
 import { protect } from '../middleware/auth.js';
 import { notify } from '../utils/notify.js';
 import { audit } from '../utils/audit.js';
@@ -38,8 +39,11 @@ function isAssigned(evaluation, userId, groupId) {
 router.post('/', async (req, res) => {
   try {
     if (!isCoordinator(req)) return res.status(403).json({ message: 'Only the coordinator can create an evaluation' });
-    const { session, name, type, rubric } = req.body;
+    const { session, name, type, rubric } = req.body ?? {};
     if (!validId(session)) return res.status(400).json({ message: 'A valid session is required' });
+    if (!(await Session.exists({ _id: session }))) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
     if (!name?.trim()) return res.status(400).json({ message: 'A name is required' });
     if (!['mid', 'final'].includes(type)) return res.status(400).json({ message: 'Type must be mid or final' });
     if (!Array.isArray(rubric) || rubric.length === 0) {
@@ -47,12 +51,18 @@ router.post('/', async (req, res) => {
     }
 
     const cleanRubric = [];
+    const seenNames = new Set();
     for (const row of rubric) {
       const criterion = row?.criterion?.trim();
       const maxMarks = Number(row?.maxMarks);
-      if (!criterion || !(maxMarks > 0)) {
+      if (!criterion || !Number.isFinite(maxMarks) || !(maxMarks > 0)) {
         return res.status(400).json({ message: 'Each rubric row needs a criterion and max marks above 0' });
       }
+      const key = criterion.toLowerCase();
+      if (seenNames.has(key)) {
+        return res.status(400).json({ message: `Duplicate rubric criterion: ${criterion}` });
+      }
+      seenNames.add(key);
       cleanRubric.push({ criterion, maxMarks });
     }
 
@@ -86,11 +96,15 @@ router.get('/mine', async (req, res) => {
     for (const evaluation of evaluations) {
       for (const panel of evaluation.panels) {
         if (!panel.evaluators.some((e) => sameId(e, me))) continue;
-        const groups = await Group.find({ _id: { $in: panel.groups } }).select('name');
+        const groups = await Group.find({ _id: { $in: panel.groups } }).select('name members supervisor');
         for (const group of groups) {
+          const studentCount = studentsOf(group).length;
           const mine = marks.filter((m) => sameId(m.evaluation, evaluation._id) && sameId(m.group, group._id));
           let state = 'Not started';
-          if (mine.length > 0) state = mine.every((m) => m.submitted) ? 'Submitted' : 'Draft';
+          if (mine.length > 0) {
+            const submittedCount = mine.filter((m) => m.submitted).length;
+            state = studentCount > 0 && submittedCount === studentCount ? 'Submitted' : 'Draft';
+          }
           rows.push({
             evaluation: { _id: evaluation._id, name: evaluation.name, type: evaluation.type },
             group: { _id: group._id, name: group.name },
@@ -118,6 +132,7 @@ router.put('/marks/:markId/unlock', async (req, res) => {
 
     const mark = await Mark.findById(req.params.markId);
     if (!mark) return res.status(404).json({ message: 'Marks not found' });
+    if (!mark.submitted) return res.status(400).json({ message: 'Marks are not submitted yet' });
 
     mark.submitted = false;
     mark.unlockReason = reason;
@@ -139,24 +154,36 @@ router.put('/:id/panels', async (req, res) => {
     const evaluation = await Evaluation.findById(req.params.id);
     if (!evaluation) return res.status(404).json({ message: 'Evaluation not found' });
 
-    const panels = req.body.panels;
+    const panels = req.body?.panels;
     if (!Array.isArray(panels)) return res.status(400).json({ message: 'Panels must be a list' });
 
     const clean = [];
     for (const panel of panels) {
-      const evaluators = panel?.evaluators || [];
-      const groups = panel?.groups || [];
+      if (!Array.isArray(panel?.evaluators) || !Array.isArray(panel?.groups)) {
+        return res.status(400).json({ message: 'Each panel needs evaluator and group lists' });
+      }
+      const evaluators = [...new Set(panel.evaluators.map(String))];
+      const groups = [...new Set(panel.groups.map(String))];
       if (evaluators.length === 0 || groups.length === 0) {
         return res.status(400).json({ message: 'Each panel needs evaluators and groups' });
       }
       if (![...evaluators, ...groups].every(validId)) {
         return res.status(400).json({ message: 'A panel has an invalid id' });
       }
-      if ((await User.countDocuments({ _id: { $in: evaluators } })) !== evaluators.length) {
-        return res.status(400).json({ message: 'An evaluator was not found' });
+      const staffCount = await User.countDocuments({
+        _id: { $in: evaluators },
+        role: { $in: ['supervisor', 'coordinator', 'admin'] },
+        isActive: true,
+      });
+      if (staffCount !== evaluators.length) {
+        return res.status(400).json({ message: 'All evaluators must be active staff members' });
       }
-      if ((await Group.countDocuments({ _id: { $in: groups } })) !== groups.length) {
-        return res.status(400).json({ message: 'A group was not found' });
+      const groupCount = await Group.countDocuments({
+        _id: { $in: groups },
+        session: evaluation.session,
+      });
+      if (groupCount !== groups.length) {
+        return res.status(400).json({ message: 'All groups must belong to this evaluation session' });
       }
       clean.push({ evaluators, groups, date: panel.date, time: panel.time, room: panel.room });
     }
@@ -273,25 +300,53 @@ router.post('/:id/marks', async (req, res) => {
       return res.status(403).json({ message: 'This group is not assigned to you' });
     }
 
-    const group = await Group.findById(req.body.group);
+    const group = await Group.findById(req.body?.group);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
     const students = studentsOf(group).map(String);
-    const entries = req.body.entries;
-    const submit = Boolean(req.body.submit);
+    const entries = req.body?.entries;
+    const submit = Boolean(req.body?.submit);
     if (!Array.isArray(entries) || entries.length === 0) {
       return res.status(400).json({ message: 'Please send the marks of the students' });
     }
 
+    const existingMarks = await Mark.find({
+      evaluation: evaluation._id,
+      group: group._id,
+      evaluator: req.user._id,
+    });
+    const existingByStudent = new Map(existingMarks.map((m) => [String(m.student), m]));
+
     const maxOf = Object.fromEntries(evaluation.rubric.map((row) => [row.criterion, row.maxMarks]));
+    const seenStudents = new Set();
     const cleaned = [];
     for (const entry of entries) {
-      if (!students.includes(String(entry.student))) {
+      const studentId = String(entry?.student || '');
+      if (!students.includes(studentId)) {
         return res.status(400).json({ message: 'A student is not in this group' });
       }
+      if (seenStudents.has(studentId)) {
+        return res.status(400).json({ message: 'Duplicate student in marks payload' });
+      }
+      seenStudents.add(studentId);
+
+      const old = existingByStudent.get(studentId);
+      if (old && old.submitted) {
+        return res.status(400).json({ message: 'Submitted marks are locked. Ask the coordinator to unlock them' });
+      }
+
+      const seenCriteria = new Set();
       const scores = [];
       for (const item of entry.scores || []) {
-        const marks = Number(item.marks);
         if (maxOf[item.criterion] === undefined) return res.status(400).json({ message: 'Unknown criterion' });
-        if (Number.isNaN(marks) || marks < 0 || marks > maxOf[item.criterion]) {
+        if (seenCriteria.has(item.criterion)) {
+          return res.status(400).json({ message: `Duplicate criterion ${item.criterion}` });
+        }
+        seenCriteria.add(item.criterion);
+        if (typeof item.marks === 'boolean' || item.marks === '' || item.marks === null || item.marks === undefined) {
+          return res.status(400).json({ message: `Marks for ${item.criterion} must be a number` });
+        }
+        const marks = Number(item.marks);
+        if (!Number.isFinite(marks) || marks < 0 || marks > maxOf[item.criterion]) {
           return res.status(400).json({ message: `Marks for ${item.criterion} must be from 0 to ${maxOf[item.criterion]}` });
         }
         scores.push({ criterion: item.criterion, marks });
@@ -299,20 +354,18 @@ router.post('/:id/marks', async (req, res) => {
       if (submit && scores.length !== evaluation.rubric.length) {
         return res.status(400).json({ message: 'Fill every criterion for every student before you submit' });
       }
-      cleaned.push({ student: entry.student, scores, comment: entry.comment });
+      cleaned.push({ student: entry.student, scores, comment: entry.comment, old });
     }
-    if (submit && cleaned.length !== students.length) {
+
+    const alreadySubmittedCount = existingMarks.filter((m) => m.submitted && students.includes(String(m.student))).length;
+    if (submit && alreadySubmittedCount + cleaned.length !== students.length) {
       return res.status(400).json({ message: 'Submit needs the marks of every student of the group' });
     }
 
     const saved = [];
     for (const entry of cleaned) {
       const filter = { evaluation: evaluation._id, group: group._id, student: entry.student, evaluator: req.user._id };
-      const old = await Mark.findOne(filter);
-      if (old && old.submitted) {
-        return res.status(400).json({ message: 'Submitted marks are locked. Ask the coordinator to unlock them' });
-      }
-      const mark = old || new Mark(filter);
+      const mark = entry.old || new Mark(filter);
       mark.scores = entry.scores;
       mark.comment = entry.comment;
       mark.submitted = submit;

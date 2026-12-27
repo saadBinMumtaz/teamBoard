@@ -1,10 +1,12 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import Group from '../models/Group.js';
 import Session from '../models/Session.js';
 import SupervisorRequest from '../models/SupervisorRequest.js';
 import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { allowRoles } from '../middleware/roles.js';
+import { isGroupOpen } from '../utils/groupAccess.js';
 import { notify } from '../utils/notify.js';
 
 const router = Router();
@@ -48,12 +50,19 @@ router.post('/', allowRoles('student'), async (req, res) => {
   try {
     const { groupId, supervisorId } = req.body ?? {};
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-    if (!groupId || !supervisorId || !message) {
-      return res.status(400).json({ message: 'Group, supervisor and message are required' });
+    if (
+      typeof groupId !== 'string' || !mongoose.isValidObjectId(groupId) ||
+      typeof supervisorId !== 'string' || !mongoose.isValidObjectId(supervisorId) ||
+      !message
+    ) {
+      return res.status(400).json({ message: 'Valid group, supervisor and message are required' });
     }
 
     const group = await Group.findById(groupId);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
     if (String(group.leader) !== String(req.user._id)) {
       return res.status(403).json({ message: 'Only the group leader can send a request' });
     }
@@ -127,6 +136,9 @@ router.put('/:id/accept', allowRoles('supervisor'), async (req, res) => {
     }
     const group = await Group.findById(request.group);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
     if (group.supervisor) {
       return res.status(400).json({ message: 'This group already has a supervisor' });
     }
@@ -141,6 +153,10 @@ router.put('/:id/accept', allowRoles('supervisor'), async (req, res) => {
     await group.save();
     request.status = 'accepted';
     await request.save();
+    await SupervisorRequest.updateMany(
+      { group: group._id, _id: { $ne: request._id }, status: 'pending' },
+      { $set: { status: 'declined', reason: 'Group already assigned a supervisor' } }
+    );
     await notify(group.leader, 'Your supervisor request was accepted', '/groups/' + group._id);
     return res.json(request);
   } catch (error) {
@@ -162,6 +178,9 @@ router.put('/:id/decline', allowRoles('supervisor'), async (req, res) => {
     }
     const group = await Group.findById(request.group);
     if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (!(await isGroupOpen(group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
 
     request.status = 'declined';
     request.reason = reason;

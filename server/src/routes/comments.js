@@ -2,7 +2,7 @@ import { Router } from 'express';
 import Comment from '../models/Comment.js';
 import Task from '../models/Task.js';
 import { protect } from '../middleware/auth.js';
-import { canAccessGroup } from '../utils/groupAccess.js';
+import { canAccessGroup, isGroupOpen } from '../utils/groupAccess.js';
 import { notify } from '../utils/notify.js';
 import { logActivity } from '../utils/activity.js';
 
@@ -37,6 +37,9 @@ router.post('/', async (req, res) => {
     if (!text) return res.status(400).json({ message: 'Comment text is required' });
     const task = await findTask(req, res, req.body?.task);
     if (!task) return;
+    if (!(await isGroupOpen(task.group))) {
+      return res.status(400).json({ message: 'This session is closed' });
+    }
     const comment = await Comment.create({ task: task._id, user: req.user._id, text });
     await comment.populate('user', 'name');
     await logActivity(task.group, req.user._id, 'Comment added to ' + task.taskId);

@@ -17,10 +17,12 @@ router.use(protect);
 const DAY = 24 * 60 * 60 * 1000;
 const sameId = (a, b) => String(a?._id || a) === String(b?._id || b);
 
-function startOfDay(date) {
-  const day = new Date(date);
-  day.setHours(0, 0, 0, 0);
-  return day;
+function startOfWeek(date) {
+  const d = new Date(date);
+  d.setUTCHours(0, 0, 0, 0);
+  const diff = (d.getUTCDay() + 6) % 7; // Monday as canonical week start
+  d.setUTCDate(d.getUTCDate() - diff);
+  return d;
 }
 
 async function buildData(group, since) {
@@ -39,17 +41,17 @@ async function buildData(group, since) {
     tasksFinished: tasks.filter((task) => task.status === 'done' && task.updatedAt >= since).length,
     tasksStarted: tasks.filter((task) => task.status === 'inprogress' || task.status === 'review').length,
     tasksOverdue: tasks.filter((task) => task.status !== 'done' && task.dueDate && task.dueDate < now).length,
-    commits: await Commit.countDocuments({ group: group._id, date: { $gte: since } }),
-    meetings: await Meeting.countDocuments({ group: group._id, date: { $gte: since } }),
+    commits: await Commit.countDocuments({ group: group._id, date: { $gte: since, $lte: now } }),
+    meetings: await Meeting.countDocuments({ group: group._id, date: { $gte: since, $lte: now } }),
     nextMilestone,
   };
 }
 
-// Makes the report of the last 7 days. An unsigned report of the same week is refreshed.
+// Makes the report of the current calendar week. An unsigned report of the same week is refreshed.
 export async function createReport(group) {
-  const since = startOfDay(new Date(Date.now() - 7 * DAY));
-  const data = await buildData(group, since);
-  const old = await WeeklyReport.findOne({ group: group._id, weekStart: since });
+  const weekStart = startOfWeek(new Date());
+  const data = await buildData(group, weekStart);
+  const old = await WeeklyReport.findOne({ group: group._id, weekStart });
 
   if (old) {
     if (old.signedAt) return { report: old, locked: true };
@@ -58,7 +60,7 @@ export async function createReport(group) {
     await old.save();
     return { report: old, locked: false };
   }
-  const report = await WeeklyReport.create({ group: group._id, weekStart: since, data });
+  const report = await WeeklyReport.create({ group: group._id, weekStart, data });
   return { report, locked: false };
 }
 
@@ -119,7 +121,7 @@ router.put('/:id/sign', async (req, res) => {
       return res.status(400).json({ message: 'This report is signed and locked' });
     }
 
-    report.remarks = req.body.remarks;
+    report.remarks = req.body?.remarks;
     report.signedBy = req.user._id;
     report.signedAt = new Date();
     await report.save();

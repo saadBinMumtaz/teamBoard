@@ -16,4 +16,10 @@ export function connectSocket() {
   return socket;
 }
 
+export function disconnectSocket() {
+  if (socket.connected) {
+    socket.disconnect();
+  }
+}
+
 export default socket;

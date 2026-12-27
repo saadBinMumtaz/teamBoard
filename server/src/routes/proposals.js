@@ -27,11 +27,15 @@ router.post('/', async (req, res) => {
       return res.status(403).json({ message: 'Only group students can submit proposals' });
     }
     if (!group.supervisor) return res.status(400).json({ message: 'Choose a supervisor first' });
+    const cleanFileUrl = typeof fileUrl === 'string' ? fileUrl.trim() : '';
+    if (cleanFileUrl && !/^https?:\/\//i.test(cleanFileUrl)) {
+      return res.status(400).json({ message: 'Proposal file URL must start with http:// or https://' });
+    }
     const previous = await Proposal.findOne({ group: groupId }).sort({ version: -1 });
     const proposal = await Proposal.create({
       group: groupId, version: (previous?.version ?? 0) + 1,
       title: title.trim(), abstract: abstract.trim(), problem: problem.trim(),
-      tech: tech.trim(), fileUrl: typeof fileUrl === 'string' ? fileUrl.trim() : undefined,
+      tech: tech.trim(), fileUrl: cleanFileUrl || undefined,
     });
     await logActivity(groupId, req.user._id, 'Proposal version ' + proposal.version + ' submitted');
     await notify(group.supervisor, 'A proposal was submitted for ' + group.name, '/groups/' + groupId + '/proposal');

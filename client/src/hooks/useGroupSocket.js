@@ -30,6 +30,9 @@ export function useGroupSocket(groupId, eventName, callback) {
     return () => {
       socket.off('connect', join);
       socket.off(eventName, handler);
+      if (socket.connected) {
+        socket.emit('leaveGroup', groupId);
+      }
     };
   }, [groupId, eventName]);
 }

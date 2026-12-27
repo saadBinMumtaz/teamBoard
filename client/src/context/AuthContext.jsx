@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import api from '../api/axios.js';
+import { disconnectSocket } from '../socket.js';
 
 export const AuthContext = createContext(null);
 
@@ -14,10 +15,29 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('token'));
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('token')));
+  const skipNextFetchRef = useRef(false);
+
+  useEffect(() => {
+    function handleExpired() {
+      disconnectSocket();
+      setToken(null);
+      setUser(null);
+      setLoading(false);
+    }
+    window.addEventListener('auth:expired', handleExpired);
+    return () => window.removeEventListener('auth:expired', handleExpired);
+  }, []);
 
   useEffect(() => {
     if (!token) {
+      disconnectSocket();
       setUser(null);
+      setLoading(false);
+      return;
+    }
+
+    if (skipNextFetchRef.current) {
+      skipNextFetchRef.current = false;
       setLoading(false);
       return;
     }
@@ -33,6 +53,7 @@ export function AuthProvider({ children }) {
       .catch(() => {
         if (!cancelled) {
           localStorage.removeItem('token');
+          disconnectSocket();
           setToken(null);
           setUser(null);
         }
@@ -47,7 +68,9 @@ export function AuthProvider({ children }) {
   }, [token]);
 
   function login(newToken, newUser) {
+    disconnectSocket();
     localStorage.setItem('token', newToken);
+    skipNextFetchRef.current = true;
     setToken(newToken);
     setUser(newUser);
     setLoading(false);
@@ -55,6 +78,7 @@ export function AuthProvider({ children }) {
 
   function logout() {
     localStorage.removeItem('token');
+    disconnectSocket();
     setToken(null);
     setUser(null);
     setLoading(false);

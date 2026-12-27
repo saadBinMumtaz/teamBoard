@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createUser, getUsers, updateUser } from '../../api/users.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import Button from '../../components/common/Button.jsx';
 import ErrorMessage from '../../components/common/ErrorMessage.jsx';
 import Input from '../../components/common/Input.jsx';
@@ -15,6 +16,7 @@ const initialForm = {
 };
 
 function Users() {
+  const { user: currentUser } = useAuth();
   const [users, setUsers] = useState([]);
   const [roleFilter, setRoleFilter] = useState('');
   const [form, setForm] = useState(initialForm);
@@ -70,6 +72,8 @@ function Users() {
   }
 
   async function handleToggleActive(user) {
+    if (String(user._id) === String(currentUser?._id)) return;
+    if (user.isActive && !window.confirm(`Deactivate ${user.name}'s account?`)) return;
     setError('');
     setSuccess('');
     try {
@@ -114,15 +118,19 @@ function Users() {
     {
       key: 'actions',
       label: 'Action',
-      render: (row) => (
-        <Button
-          variant={row.isActive ? 'danger' : 'secondary'}
-          className="px-3 py-1 text-xs"
-          onClick={() => handleToggleActive(row)}
-        >
-          {row.isActive ? 'Deactivate' : 'Activate'}
-        </Button>
-      ),
+      render: (row) => {
+        const isSelf = String(row._id) === String(currentUser?._id);
+        return (
+          <Button
+            variant={row.isActive ? 'danger' : 'secondary'}
+            className="px-3 py-1 text-xs"
+            disabled={isSelf}
+            onClick={() => handleToggleActive(row)}
+          >
+            {isSelf ? 'Current user' : row.isActive ? 'Deactivate' : 'Activate'}
+          </Button>
+        );
+      },
     },
   ];
 

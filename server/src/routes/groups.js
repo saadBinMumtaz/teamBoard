@@ -142,6 +142,7 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const group = await Group.findById(req.params.id)
+      .select('+githubSecret')
       .populate('session', 'name status')
       .populate('leader', 'name email')
       .populate('members', 'name email')
@@ -150,7 +151,11 @@ router.get('/:id', async (req, res) => {
     if (!(await canAccessGroup(req.user, group._id))) {
       return res.status(403).json({ message: 'You are not allowed to view this group' });
     }
-    return res.json(group);
+    const obj = group.toObject();
+    if (String(group.leader?._id || group.leader) !== String(req.user._id)) {
+      delete obj.githubSecret;
+    }
+    return res.json(obj);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }

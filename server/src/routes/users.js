@@ -70,19 +70,29 @@ router.put('/:id', protect, allowRoles('admin'), async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    if (req.body.role !== undefined) {
-      if (!allRoles.includes(req.body.role)) {
+    const body = req.body ?? {};
+    if (
+      String(user._id) === String(req.user._id) &&
+      (body.isActive === false || (body.role !== undefined && body.role !== 'admin'))
+    ) {
+      return res
+        .status(400)
+        .json({ message: 'You cannot deactivate or demote your own admin account' });
+    }
+
+    if (body.role !== undefined) {
+      if (!allRoles.includes(body.role)) {
         return res.status(400).json({ message: 'Invalid role' });
       }
-      user.role = req.body.role;
+      user.role = body.role;
     }
 
-    if (req.body.area !== undefined) {
-      user.area = req.body.area;
+    if (body.area !== undefined) {
+      user.area = body.area;
     }
 
-    if (req.body.isActive !== undefined) {
-      user.isActive = Boolean(req.body.isActive);
+    if (body.isActive !== undefined) {
+      user.isActive = Boolean(body.isActive);
     }
 
     await user.save();

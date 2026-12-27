@@ -1,3 +1,5 @@
+import Activity from '../models/Activity.js';
+import { getRiskFlags, statusFromFlags } from '../utils/risk.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import Group from '../models/Group.js';
@@ -143,5 +145,39 @@ router.get('/me/:groupId', async (req, res) => {
     return res.status(400).json({ message: error.message });
   }
 });
+// GET /api/dashboard/supervisor (supervisor): one row for each of my groups
+router.get('/supervisor', async (req, res) => {
+  try {
+    if (req.user.role !== 'supervisor') {
+      return res.status(403).json({ message: 'Only supervisors can open this dashboard' });
+    }
 
+    const groups = await Group.find({ supervisor: req.user._id });
+    const rows = [];
+    for (const group of groups) {
+      const tasks = await Task.find({ group: group._id }).select('status');
+      const done = tasks.filter((task) => task.status === 'done').length;
+      const lastActivity = await Activity.findOne({ group: group._id }).sort({ createdAt: -1 }).select('createdAt');
+      const lastMeeting = await Meeting.findOne({ group: group._id }).sort({ date: -1 }).select('date');
+      const next = await Milestone.findOne({ session: group.session, deadline: { $gte: new Date() } })
+        .sort({ deadline: 1 })
+        .select('name deadline');
+      const flags = await getRiskFlags(group._id);
+
+      rows.push({
+        group: { _id: group._id, name: group.name },
+        progress: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
+        lastActivity: lastActivity ? lastActivity.createdAt : null,
+        lastMeeting: lastMeeting ? lastMeeting.date : null,
+        nextMilestone: next ? { name: next.name, deadline: next.deadline } : null,
+        waitingReview: tasks.filter((task) => task.status === 'review').length,
+        flags,
+        status: statusFromFlags(flags),
+      });
+    }
+    return res.json(rows);
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
 export default router;

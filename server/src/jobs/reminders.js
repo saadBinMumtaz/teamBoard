@@ -1,8 +1,12 @@
 import cron from 'node-cron';
 import Group from '../models/Group.js';
 import Milestone from '../models/Milestone.js';
+import Session from '../models/Session.js';
+import Setting from '../models/Setting.js';
 import Submission from '../models/Submission.js';
 import { notify } from '../utils/notify.js';
+import { getSetting } from '../utils/settings.js';
+import { getRiskFlags } from '../utils/risk.js';
 
 const reminderDays = [7, 3, 1];
 
@@ -39,7 +43,35 @@ export async function sendMilestoneReminders() {
   }
 }
 
+// Checks every group once a day and tells the supervisor and the coordinators about a new flag
+export async function checkRiskFlags() {
+  try {
+    const groups = await Group.find({ status: 'approved' });
+    for (const group of groups) {
+      const flags = await getRiskFlags(group._id);
+      const key = `riskFlags:${group._id}`;
+      const before = JSON.parse(await getSetting(key, '[]'));
+      const added = flags.filter((flag) => !before.includes(flag));
+
+      if (added.length > 0) {
+        const session = await Session.findById(group.session);
+        const people = [group.supervisor, ...(session?.coordinators || [])].filter(Boolean).map((p) => String(p));
+        const text = `${group.name}: ${added.join(', ')}`;
+        for (const personId of [...new Set(people)]) {
+          await notify(personId, text, `/groups/${group._id}/dashboard`, false);
+        }
+      }
+      await Setting.findOneAndUpdate({ key }, { key, value: JSON.stringify(flags) }, { upsert: true });
+    }
+  } catch (error) {
+    console.log('risk check error: ' + error.message);
+  }
+}
+
 // Every day at 8 am
 export function startReminders() {
-  cron.schedule('0 8 * * *', sendMilestoneReminders);
+  cron.schedule('0 8 * * *', async () => {
+    await sendMilestoneReminders();
+    await checkRiskFlags();
+  });
 }

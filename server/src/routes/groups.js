@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import Group from '../models/Group.js';
 import Session from '../models/Session.js';
 import Task from '../models/Task.js';
@@ -247,4 +248,31 @@ router.put('/:id/leader', async (req, res) => {
     return res.status(error.name === 'CastError' ? 400 : 500).json({ message: 'Could not change leader' });
   }
 });
+
+router.put('/:id/repo', async (req, res) => {
+  try {
+    const group = await Group.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group not found' });
+    if (String(group.leader) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the group leader can connect a repository' });
+    }
+    const repoUrl = typeof req.body?.repoUrl === 'string' ? req.body.repoUrl.trim() : '';
+    if (!repoUrl || !/^https?:\/\//i.test(repoUrl)) {
+      return res.status(400).json({ message: 'Enter a valid repository URL starting with http:// or https://' });
+    }
+    group.repoUrl = repoUrl;
+    group.githubSecret = crypto.randomBytes(24).toString('hex');
+    await group.save();
+    await logActivity(group._id, req.user._id, 'Connected GitHub repository');
+    const webhookUrl = `${req.protocol}://${req.get('host')}/api/github/${group._id}`;
+    return res.json({
+      repoUrl: group.repoUrl,
+      webhookUrl,
+      githubSecret: group.githubSecret,
+    });
+  } catch (error) {
+    return res.status(error.name === 'CastError' ? 400 : 500).json({ message: 'Could not save repository' });
+  }
+});
+
 export default router;

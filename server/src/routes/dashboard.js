@@ -11,7 +11,8 @@ import Submission from '../models/Submission.js';
 import { protect } from '../middleware/auth.js';
 import { canAccessGroup, getGroupRole } from '../utils/groupAccess.js';
 import { getSetting } from '../utils/settings.js';
-
+import Session from '../models/Session.js';
+import User from '../models/User.js';
 const router = Router();
 router.use(protect);
 
@@ -176,6 +177,73 @@ router.get('/supervisor', async (req, res) => {
       });
     }
     return res.json(rows);
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+// GET /api/dashboard/department?session=ID (admin and coordinator)
+router.get('/department', async (req, res) => {
+  try {
+    if (!['admin', 'coordinator'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Only admin and coordinator can open this dashboard' });
+    }
+    if (!mongoose.isValidObjectId(req.query.session)) {
+      return res.status(400).json({ message: 'A valid session is required' });
+    }
+    const session = await Session.findById(req.query.session);
+    if (!session) return res.status(404).json({ message: 'Session not found' });
+
+    const groups = await Group.find({ session: session._id }).populate('supervisor', 'name');
+    const byStatus = { forming: 0, pending: 0, approved: 0, completed: 0 };
+    groups.forEach((group) => {
+      byStatus[group.status] = (byStatus[group.status] || 0) + 1;
+    });
+
+    const supervisors = await User.find({ role: 'supervisor' }).select('name');
+    const supervisorLoad = supervisors.map((supervisor) => ({
+      _id: supervisor._id,
+      name: supervisor.name,
+      groups: groups.filter((group) => String(group.supervisor?._id) === String(supervisor._id)).length,
+      limit: session.maxGroupsPerSupervisor,
+    }));
+
+    const running = groups.filter((group) => group.status !== 'forming');
+    const accepted = await Submission.find({ group: { $in: running.map((group) => group._id) }, status: 'accepted' }).select('milestone');
+    const milestones = await Milestone.find({ session: session._id }).sort({ deadline: 1 });
+    const now = new Date();
+    const progress = milestones.map((milestone) => {
+      const done = accepted.filter((item) => String(item.milestone) === String(milestone._id)).length;
+      return {
+        _id: milestone._id,
+        name: milestone.name,
+        deadline: milestone.deadline,
+        accepted: done,
+        total: running.length,
+        overdue: milestone.deadline < now && done < running.length,
+      };
+    });
+
+    const flagged = [];
+    for (const group of groups.filter((item) => item.status === 'approved')) {
+      const flags = await getRiskFlags(group._id);
+      if (flags.length > 0) {
+        flagged.push({
+          group: { _id: group._id, name: group.name },
+          supervisor: group.supervisor?.name || 'None',
+          status: statusFromFlags(flags),
+          flags,
+        });
+      }
+    }
+
+    return res.json({
+      session: { _id: session._id, name: session.name },
+      groups: { total: groups.length, byStatus },
+      supervisorLoad,
+      milestones: progress,
+      overdueMilestones: progress.filter((item) => item.overdue),
+      flagged,
+    });
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
